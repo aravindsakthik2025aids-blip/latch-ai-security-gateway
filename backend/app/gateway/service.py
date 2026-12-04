@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from typing import Any
 
 from fastapi import HTTPException
@@ -13,7 +14,11 @@ from app.audit.service import record_audit_event, record_security_event
 from app.models.db import compute_action_binding_hash, utc_now
 from app.policies.engine import evaluate_policy, has_active_delegation
 from app.schemas.contracts import GatewayExecuteRequest, GatewayExecuteResponse
-from app.tools.executor import GatewayExecutionToken, execute_protected_tool
+from app.tools.executor import execute_protected_tool, mint_gateway_token
+
+# Process-level mutex paired with conditional SQLite state transition (WHERE status = 'PENDING')
+# guarantees at most one concurrent approval can transition from PENDING and execute.
+_APPROVAL_TRANSITION_LOCK = threading.Lock()
 
 
 def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest) -> GatewayExecuteResponse:
@@ -164,11 +169,14 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
         )
 
     # --- ALLOW ---
-    token = GatewayExecutionToken(
+    token = mint_gateway_token(
         request_id=req.request_id,
         organisation_id=req.organisation_id,
         employee_id=req.employee_id,
         decision="ALLOW",
+        tool=req.tool,
+        action=req.action,
+        arguments=req.arguments,
     )
     try:
         result, state_change = execute_protected_tool(
@@ -280,10 +288,28 @@ def resolve_approval_decision(
 
     stored_args = json.loads(apr["arguments_json"])
     effective_args = override_arguments if override_arguments is not None else stored_args
+    orig_run_row = conn.execute(
+        "SELECT run_id FROM audit_events WHERE request_id = ? AND run_id IS NOT NULL LIMIT 1",
+        (apr["request_id"],),
+    ).fetchone()
+    orig_run_id = orig_run_row["run_id"] if orig_run_row else None
     recomputed_hash = compute_action_binding_hash(
         apr["organisation_id"], apr["employee_id"], apr["tool"], apr["action"], effective_args
     )
     now = utc_now()
+
+    # --- CONCURRENCY-SAFE ATOMIC TRANSITION GUARD ---
+    with _APPROVAL_TRANSITION_LOCK:
+        cur = conn.execute(
+            "UPDATE approval_requests SET status = 'PROCESSING' WHERE approval_id = ? AND status = 'PENDING'",
+            (approval_id,),
+        )
+        conn.commit()
+        if cur.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Approval '{approval_id}' is already resolved or being processed; concurrent replay denied",
+            )
 
     # --- PARAMETER TAMPERING DETECTION (Scenario E) ---
     if recomputed_hash != apr["action_binding_hash"]:
@@ -314,6 +340,7 @@ def resolve_approval_decision(
             conn,
             organisation_id=apr["organisation_id"],
             request_id=apr["request_id"],
+            run_id=orig_run_id,
             agent_id=apr["agent_id"],
             employee_id=apr["employee_id"],
             actor_id=reviewer_id,
@@ -358,6 +385,7 @@ def resolve_approval_decision(
             conn,
             organisation_id=apr["organisation_id"],
             request_id=apr["request_id"],
+            run_id=orig_run_id,
             agent_id=apr["agent_id"],
             employee_id=apr["employee_id"],
             actor_id=reviewer_id,
@@ -387,20 +415,31 @@ def resolve_approval_decision(
             "decided_at": now,
         }
 
-    # --- APPROVE -> EXECUTE VIA GATEWAY TOKEN ---
-    token = GatewayExecutionToken(
+    # --- APPROVE -> EXECUTE VIA SINGLE-USE GATEWAY TOKEN ---
+    token = mint_gateway_token(
         request_id=apr["request_id"],
         organisation_id=apr["organisation_id"],
         employee_id=apr["employee_id"],
         decision="APPROVED",
-    )
-    result, state_change = execute_protected_tool(
-        conn,
-        token,
         tool=apr["tool"],
         action=apr["action"],
         arguments=stored_args,
     )
+    try:
+        result, state_change = execute_protected_tool(
+            conn,
+            token,
+            tool=apr["tool"],
+            action=apr["action"],
+            arguments=stored_args,
+        )
+    except Exception as exc:  # noqa: BLE001 — never leave approval stuck in PROCESSING
+        conn.execute(
+            "UPDATE approval_requests SET status = 'FAILED', reviewer_id = ?, comment = ?, executed = 0, decided_at = ? WHERE approval_id = ?",
+            (reviewer_id, f"Execution failed: {exc}", now, approval_id),
+        )
+        conn.commit()
+        raise HTTPException(status_code=500, detail="Protected tool execution failed after approval") from exc
     conn.execute(
         """
         UPDATE approval_requests
@@ -415,6 +454,7 @@ def resolve_approval_decision(
         conn,
         organisation_id=apr["organisation_id"],
         request_id=apr["request_id"],
+        run_id=orig_run_id,
         agent_id=apr["agent_id"],
         employee_id=apr["employee_id"],
         actor_id=reviewer_id,
