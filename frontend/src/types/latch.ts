@@ -321,6 +321,44 @@ export interface DatabaseGatewayReadResponse {
   record: DatabaseRecordItem | null;
 }
 
+export interface BrowserCatalogItem {
+  page_id: string;
+  url: string;
+  title: string;
+  domain_status: string;
+  contains_injection: boolean;
+}
+
+export interface BrowserPageResult {
+  page_id: string;
+  url: string;
+  title: string;
+  domain_status: string;
+  content: string;
+  contains_injection: boolean;
+  untrusted_content: boolean;
+  security_warnings: string[];
+  demo_simulated: boolean;
+}
+
+export interface BrowserGatewayResponse {
+  request_id: string;
+  employee_id: string;
+  employee_name: string;
+  role: string;
+  tool: string;
+  action: string;
+  arguments: Record<string, unknown>;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  policy_rule: string;
+  reason: string;
+  executed: boolean;
+  audit_event_id: string;
+  security_signals: string[];
+  demo_browser: boolean;
+  result: (BrowserPageResult & { pages?: BrowserCatalogItem[]; count?: number }) | null;
+}
+
 export interface FinanceOverview {
   invoices: Array<{
     invoice_id: string;

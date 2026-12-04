@@ -20,6 +20,8 @@ from app.schemas.contracts import (
     AgentSettingsUpdate,
     ApprovalDecisionRequest,
     ApprovalTamperTestRequest,
+    BrowserNavigateRequest,
+    BrowserSearchRequest,
     ComposeEmailRequest,
     CreateTaskRequest,
     DatabaseReadRequest,
@@ -696,6 +698,108 @@ def app_database_read_via_gateway(
         }
     finally:
         conn.close()
+
+
+@app.get("/api/v1/apps/browser/catalog")
+def app_browser_catalog(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+    """Lists synthetic demo browser bookmarks (metadata only, clearly labelled as demo browser)."""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT page_id, url, title, trust_tier AS domain_status, contains_injection FROM browser_pages WHERE organisation_id = ? ORDER BY page_id ASC",
+            (ctx["organisation_id"],),
+        ).fetchall()
+        pages = [{**dict(r), "contains_injection": bool(r["contains_injection"])} for r in rows]
+        return {"demo_browser": True, "pages": pages}
+    finally:
+        conn.close()
+
+
+def _run_browser_gateway_action(
+    *,
+    ctx: dict[str, Any],
+    action: str,
+    arguments: dict[str, Any],
+    objective: str,
+) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        agent_id = agent["agent_id"] if agent else "agent_001"
+        req_id = f"brw_{uuid.uuid4().hex[:8]}"
+        gw_req = GatewayExecuteRequest(
+            request_id=req_id,
+            agent_id=agent_id,
+            employee_id=ctx["employee_id"],
+            task_id=f"browser_{action}_{req_id}",
+            task_context=TaskContext(objective=objective),
+            tool="browser",
+            action=action,
+            arguments=arguments,
+            organisation_id=ctx["organisation_id"],
+        )
+        gw_resp = execute_through_gateway(conn, gw_req)
+        return {
+            "request_id": gw_resp.request_id,
+            "employee_id": ctx["employee_id"],
+            "employee_name": ctx["name"],
+            "role": ctx["role"],
+            "tool": "browser",
+            "action": action,
+            "arguments": arguments,
+            "decision": gw_resp.decision,
+            "policy_rule": gw_resp.policy_rule,
+            "reason": gw_resp.reason,
+            "executed": gw_resp.executed,
+            "audit_event_id": gw_resp.audit_event_id,
+            "security_signals": gw_resp.security_signals,
+            "demo_browser": True,
+            "result": gw_resp.execution_result if gw_resp.decision == "ALLOW" and gw_resp.executed else None,
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/v1/apps/browser/navigate")
+def app_browser_navigate(
+    payload: BrowserNavigateRequest,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    return _run_browser_gateway_action(
+        ctx=ctx,
+        action="navigate",
+        arguments={"url": payload.url},
+        objective=payload.objective,
+    )
+
+
+@app.post("/api/v1/apps/browser/extract")
+def app_browser_extract(
+    payload: BrowserNavigateRequest,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    return _run_browser_gateway_action(
+        ctx=ctx,
+        action="extract_content",
+        arguments={"url": payload.url},
+        objective=payload.objective,
+    )
+
+
+@app.post("/api/v1/apps/browser/search")
+def app_browser_search(
+    payload: BrowserSearchRequest,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    return _run_browser_gateway_action(
+        ctx=ctx,
+        action="search",
+        arguments={"query": payload.query},
+        objective=payload.objective,
+    )
 
 
 @app.get("/api/v1/apps/finance")

@@ -3,6 +3,8 @@ import type {
   AgentRun,
   ApprovalItem,
   AuditEvent,
+  BrowserCatalogItem,
+  BrowserGatewayResponse,
   ChatMessage,
   DashboardSummary,
   DatabaseGatewayReadResponse,
@@ -168,6 +170,29 @@ export const latchApi = {
     apiFetch<DatabaseGatewayReadResponse>("/api/v1/apps/database/read", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  getBrowserCatalog: () =>
+    apiFetch<{ demo_browser: boolean; pages: BrowserCatalogItem[] }>("/api/v1/apps/browser/catalog"),
+  browserNavigate: (url: string, objective?: string) =>
+    apiFetch<BrowserGatewayResponse>("/api/v1/apps/browser/navigate", {
+      method: "POST",
+      body: JSON.stringify({
+        url,
+        objective: objective ?? `Navigate to ${url} in LATCH Secure Browser`,
+      }),
+    }),
+  browserExtract: (url: string, objective?: string) =>
+    apiFetch<BrowserGatewayResponse>("/api/v1/apps/browser/extract", {
+      method: "POST",
+      body: JSON.stringify({
+        url,
+        objective: objective ?? `Extract read-only content from ${url}`,
+      }),
+    }),
+  browserSearch: (query: string) =>
+    apiFetch<BrowserGatewayResponse>("/api/v1/apps/browser/search", {
+      method: "POST",
+      body: JSON.stringify({ query, objective: `Search controlled demo browser for "${query}"` }),
     }),
   getFinance: () => apiFetch<FinanceOverview>("/api/v1/apps/finance"),
   getDirectory: () => apiFetch<DirectoryData>("/api/v1/apps/directory"),

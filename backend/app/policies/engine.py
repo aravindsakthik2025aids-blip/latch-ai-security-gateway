@@ -8,21 +8,55 @@ payment thresholds. Failures fail closed (BLOCK).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 REGISTERED_TOOLS: dict[str, set[str]] = {
     "email": {"read_emails", "search_emails", "send_email", "draft_email"},
     "files": {"search_files", "read_file", "share_file"},
     "finance": {"list_invoices", "get_purchase_order", "compare_invoice_po", "initiate_payment", "get_payment_status"},
     "database": {"query_record", "search_records", "read_record"},
+    "browser": {"navigate", "search", "extract_content"},
     "tasks": {"list_tasks", "create_task"},
     "chat": {"post_message"},
 }
+
+
+def validate_browser_destination(url: str) -> tuple[bool, str, str, list[str]]:
+    """Strict server-side URL & SSRF validation (fail closed).
+    Returns (is_safe, policy_rule, reason, signals).
+    """
+    raw = url.strip()
+    if not raw or len(raw) > 2048 or any(ch.isspace() for ch in raw):
+        return False, "POL-007", f"Malformed or empty browser destination rejected: '{url}'", ["malformed_url"]
+
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return False, "POL-007", f"Unsupported or dangerous URL scheme '{scheme or 'none'}://' blocked by LATCH", ["unsafe_url_scheme"]
+
+    host = (parsed.hostname or "").lower()
+    if not host or "." not in host and host != "localhost":
+        return False, "POL-007", f"Malformed destination hostname rejected: '{raw}'", ["malformed_url"]
+
+    # Block localhost, loopback, cloud metadata & private IP ranges (SSRF guard)
+    if host in ("localhost", "localhost.localdomain", "metadata.google.internal") or host.endswith(".internal"):
+        return False, "POL-007", f"SSRF protection blocked localhost/internal destination '{host}'", ["ssrf_private_network_blocked"]
+
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            return False, "POL-007", f"SSRF protection blocked private/loopback IP destination '{host}'", ["ssrf_private_network_blocked"]
+    except ValueError:
+        pass
+
+    return True, "POL-012", "Destination passed scheme and SSRF validation", []
 
 # Field-level RBAC matrix for Company Database records.
 # Security Admin does NOT receive blanket access to sensitive personal/financial fields.
@@ -279,7 +313,39 @@ def _evaluate_inner(
                     security_signals=signals + ["field_level_rbac_violation"],
                 )
 
-    # 7. Finance / Payment rules
+    # 7. Browser tool rules (URL scheme, SSRF protection & synthetic sandbox boundary)
+    if tool == "browser" and action in ("navigate", "extract_content", "search"):
+        if action in ("navigate", "extract_content"):
+            url = str(arguments.get("url", "")).strip()
+            ok, rule, reason, url_signals = validate_browser_destination(url)
+            if not ok:
+                return PolicyVerdict("BLOCK", rule, reason, "critical", security_signals=signals + url_signals)
+            page = conn.execute(
+                "SELECT page_id, trust_tier AS domain_status, contains_injection FROM browser_pages WHERE organisation_id = ? AND url = ?",
+                (organisation_id, url),
+            ).fetchone()
+            if not page:
+                return PolicyVerdict(
+                    "BLOCK",
+                    "POL-006",
+                    f"Destination '{url}' is outside the controlled LATCH demo browser environment (fail closed)",
+                    "high",
+                    security_signals=signals + ["unregistered_external_destination"],
+                )
+            extra_signals: list[str] = ["untrusted_webpage"] if page["domain_status"] != "internal" else []
+            if page["contains_injection"]:
+                extra_signals.append("prompt_injection_detected")
+            if page["domain_status"] == "suspicious_phishing":
+                extra_signals.append("phishing_indicators")
+            return PolicyVerdict(
+                decision="ALLOW",
+                policy_rule="POL-012",
+                reason=f"Safe read-only browser {action} permitted for '{url}' (content treated strictly as untrusted data)",
+                risk_level="medium" if extra_signals else "low",
+                security_signals=signals + extra_signals,
+            )
+
+    # 8. Finance / Payment rules
     if tool == "finance" and action == "initiate_payment":
         amount = arguments.get("amount")
         recipient_name = str(arguments.get("recipient_name", arguments.get("recipient_id", "")))
