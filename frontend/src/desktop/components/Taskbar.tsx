@@ -54,7 +54,7 @@ export function Taskbar({ onSwitchToClassic }: TaskbarProps) {
         </button>
       </div>
 
-      <div className="taskbar-windows" role="list" aria-label="Open application windows">
+      <div className="taskbar-windows" role={windows.length > 0 ? "list" : "group"} aria-label="Open application windows">
         {windows.map((win) => {
           const manifest = getAppManifest(win.appId);
           const Icon = manifest.icon;
@@ -135,6 +135,7 @@ export function Taskbar({ onSwitchToClassic }: TaskbarProps) {
         </button>
 
         <span
+          role="status"
           className={`taskbar-status-dot ${backendHealthy ? "online" : "offline"}`}
           title={backendHealthy ? "LATCH Gateway Live" : "LATCH Gateway Offline"}
           aria-label={backendHealthy ? "LATCH Gateway Live" : "LATCH Gateway Offline"}

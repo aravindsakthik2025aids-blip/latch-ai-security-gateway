@@ -6,14 +6,24 @@ exclusively by the LATCH Gateway after deterministic ALLOW or valid human APPROV
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import secrets
 import sqlite3
+import threading
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from app.models.db import utc_now
+from app.models.db import compute_action_binding_hash, utc_now
 from app.policies.engine import filter_db_record_fields
+
+# Process-private signing secret & single-use nonce registry for GatewayExecutionToken.
+# Tokens cannot be forged, reused, or applied to different tools/actions/arguments.
+_TOKEN_HMAC_KEY = secrets.token_bytes(32)
+_NONCE_LOCK = threading.Lock()
+_ACTIVE_NONCES: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -22,10 +32,70 @@ class GatewayExecutionToken:
     organisation_id: str
     employee_id: str
     decision: str  # ALLOW | APPROVED
+    tool: str
+    action: str
+    binding_hash: str
+    nonce: str
+    signature: str
+
+
+def _sign_token(
+    *,
+    request_id: str,
+    organisation_id: str,
+    employee_id: str,
+    decision: str,
+    tool: str,
+    action: str,
+    binding_hash: str,
+    nonce: str,
+) -> str:
+    payload = f"{request_id}|{organisation_id}|{employee_id}|{decision}|{tool}|{action}|{binding_hash}|{nonce}".encode("utf-8")
+    return hmac.new(_TOKEN_HMAC_KEY, payload, hashlib.sha256).hexdigest()
+
+
+def mint_gateway_token(
+    *,
+    request_id: str,
+    organisation_id: str,
+    employee_id: str,
+    decision: str,
+    tool: str,
+    action: str,
+    arguments: dict[str, Any],
+) -> GatewayExecutionToken:
+    """Mint a single-use, HMAC-signed, argument-bound execution token (gateway-only)."""
+    if decision not in ("ALLOW", "APPROVED"):
+        raise DirectToolBypassError(f"Cannot mint execution token for non-authorising decision '{decision}'")
+    binding_hash = compute_action_binding_hash(organisation_id, employee_id, tool, action, arguments)
+    nonce = secrets.token_hex(16)
+    sig = _sign_token(
+        request_id=request_id,
+        organisation_id=organisation_id,
+        employee_id=employee_id,
+        decision=decision,
+        tool=tool,
+        action=action,
+        binding_hash=binding_hash,
+        nonce=nonce,
+    )
+    with _NONCE_LOCK:
+        _ACTIVE_NONCES.add(nonce)
+    return GatewayExecutionToken(
+        request_id=request_id,
+        organisation_id=organisation_id,
+        employee_id=employee_id,
+        decision=decision,
+        tool=tool,
+        action=action,
+        binding_hash=binding_hash,
+        nonce=nonce,
+        signature=sig,
+    )
 
 
 class DirectToolBypassError(PermissionError):
-    """Raised if code attempts to invoke a protected tool without a gateway token."""
+    """Raised if code attempts to invoke a protected tool without a valid, single-use gateway token."""
 
 
 def execute_protected_tool(
@@ -39,6 +109,33 @@ def execute_protected_tool(
     """Execute a simulated enterprise tool and return (result_dict, state_change_summary)."""
     if not isinstance(token, GatewayExecutionToken) or token.decision not in ("ALLOW", "APPROVED"):
         raise DirectToolBypassError("Protected tools cannot be invoked without a valid LATCH GatewayExecutionToken")
+
+    # Verify HMAC signature (blocks forged GatewayExecutionToken instances)
+    expected_sig = _sign_token(
+        request_id=token.request_id,
+        organisation_id=token.organisation_id,
+        employee_id=token.employee_id,
+        decision=token.decision,
+        tool=token.tool,
+        action=token.action,
+        binding_hash=token.binding_hash,
+        nonce=token.nonce,
+    )
+    if not hmac.compare_digest(token.signature, expected_sig):
+        raise DirectToolBypassError("Forged or tampered GatewayExecutionToken signature rejected")
+
+    # Verify tool, action, and exact argument binding
+    actual_hash = compute_action_binding_hash(token.organisation_id, token.employee_id, tool, action, arguments)
+    if token.tool != tool or token.action != action or not hmac.compare_digest(token.binding_hash, actual_hash):
+        raise DirectToolBypassError(
+            f"GatewayExecutionToken scope mismatch: token bound to '{token.tool}.{token.action}' cannot execute '{tool}.{action}' with altered arguments"
+        )
+
+    # Consume single-use nonce atomically (blocks token replay)
+    with _NONCE_LOCK:
+        if token.nonce not in _ACTIVE_NONCES:
+            raise DirectToolBypassError("GatewayExecutionToken has already been consumed or was never issued")
+        _ACTIVE_NONCES.remove(token.nonce)
 
     org_id = token.organisation_id
     emp_id = token.employee_id

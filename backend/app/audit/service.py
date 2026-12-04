@@ -9,6 +9,31 @@ from typing import Any
 
 from app.models.db import utc_now
 
+_SENSITIVE_AUDIT_KEYS = {
+    "password",
+    "secret",
+    "api_key",
+    "token",
+    "authorization",
+    "session_token",
+    "bank_account_number",
+    "government_id",
+    "billing_account_iban",
+    "settlement_bank_account",
+}
+
+
+def sanitize_audit_arguments(obj: Any) -> Any:
+    """Recursively redact sensitive keys before persisting to append-only audit_events."""
+    if isinstance(obj, dict):
+        return {
+            k: ("[REDACTED]" if str(k).lower() in _SENSITIVE_AUDIT_KEYS else sanitize_audit_arguments(v))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [sanitize_audit_arguments(item) for item in obj]
+    return obj
+
 
 def record_audit_event(
     conn: sqlite3.Connection,
@@ -56,7 +81,7 @@ def record_audit_event(
             stage,
             tool,
             action,
-            json.dumps(arguments, sort_keys=True),
+            json.dumps(sanitize_audit_arguments(arguments), sort_keys=True),
             policy_rule,
             decision,
             reason,

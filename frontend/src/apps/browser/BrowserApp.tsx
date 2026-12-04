@@ -214,17 +214,18 @@ export function BrowserApp({ windowId }: { windowId?: string }) {
   return (
     <div className="brw-shell" data-window-id={windowId}>
       {/* TRUSTED BROWSER CHROME */}
-      <div className="brw-chrome" aria-label="Browser navigation controls">
-        <div className="brw-tabbar" role="tablist" aria-label="Browser tabs">
-          {tabs.map((tab) => {
-            const isActive = tab.tabId === activeTab.tabId;
-            return (
-              <div key={tab.tabId} className={`brw-tab ${isActive ? "active" : ""}`}>
+      <header className="brw-chrome" aria-label="Browser navigation controls">
+        <div className="brw-tabbar" role="group" aria-label="Browser tab strip">
+          <div role="tablist" aria-label="Browser tabs" style={{ display: "inline-flex", gap: 4 }}>
+            {tabs.map((tab) => {
+              const isActive = tab.tabId === activeTab.tabId;
+              return (
                 <button
+                  key={tab.tabId}
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  className="brw-tab-btn"
+                  className={`brw-tab brw-tab-btn ${isActive ? "active" : ""}`}
                   onClick={() => {
                     setActiveTabId(tab.tabId);
                     setAddressInput(tab.address);
@@ -233,17 +234,17 @@ export function BrowserApp({ windowId }: { windowId?: string }) {
                   <Globe size={12} aria-hidden="true" />
                   <span className="brw-tab-title">{tab.title}</span>
                 </button>
-                <button
-                  type="button"
-                  className="brw-tab-close"
-                  aria-label={`Close tab ${tab.title}`}
-                  onClick={() => handleCloseTab(tab.tabId)}
-                >
-                  <X size={11} aria-hidden="true" />
-                </button>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="brw-tab-close"
+            aria-label={`Close tab ${activeTab.title}`}
+            onClick={() => handleCloseTab(activeTab.tabId)}
+          >
+            <X size={11} aria-hidden="true" />
+          </button>
           <button
             type="button"
             className="brw-new-tab"
@@ -317,7 +318,7 @@ export function BrowserApp({ windowId }: { windowId?: string }) {
           <span className="badge badge-neutral">Demo Browser</span>
           <span className={`badge ${secBadge.cls}`}>{secBadge.label}</span>
         </form>
-      </div>
+      </header>
 
       {/* VIEWPORT */}
       <div className="brw-viewport">
@@ -344,7 +345,7 @@ export function BrowserApp({ windowId }: { windowId?: string }) {
               </p>
             </div>
 
-            <div className="brw-bookmark-grid" aria-label="Synthetic demo websites">
+            <section className="brw-bookmark-grid" aria-label="Synthetic demo websites">
               {catalog.map((item) => (
                 <button
                   key={item.page_id}
@@ -369,7 +370,7 @@ export function BrowserApp({ windowId }: { windowId?: string }) {
                   <div className="mono brw-muted">{item.url}</div>
                 </button>
               ))}
-            </div>
+            </section>
 
             <div className="card stack">
               <div className="card-title">Test SSRF &amp; Unsafe Scheme Blocking (Scenario D)</div>

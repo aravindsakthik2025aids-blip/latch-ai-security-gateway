@@ -157,7 +157,7 @@ export function WorkAgentApp({ windowId }: { windowId?: string }) {
           <span>Task History ({runs.length})</span>
         </div>
 
-        <div className="wa-history-list" role="list">
+        <div className="wa-history-list" role={runs.length > 0 ? "list" : undefined}>
           {loadingHistory && runs.length === 0 && (
             <div className="wa-empty-note">Loading task history...</div>
           )}

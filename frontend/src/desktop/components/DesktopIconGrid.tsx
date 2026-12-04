@@ -18,7 +18,7 @@ export function DesktopIconGrid({ clearSelectionSignal }: DesktopIconGridProps) 
   const selectedAppId = selectedState.signal === clearSelectionSignal ? selectedState.appId : null;
 
   return (
-    <div
+    <section
       className="desktop-icon-grid"
       style={{ zIndex: DESKTOP_Z_INDEX.DESKTOP_ICONS }}
       aria-label="Desktop applications"
@@ -36,6 +36,6 @@ export function DesktopIconGrid({ clearSelectionSignal }: DesktopIconGridProps) 
           />
         );
       })}
-    </div>
+    </section>
   );
 }

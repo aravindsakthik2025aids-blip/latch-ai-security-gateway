@@ -65,10 +65,9 @@ def _resolve_session(
     x_session_token: str | None = Header(default=None),
     x_employee_id: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    """Server-side simulated session & identity resolver (enforces active employee + tenant)."""
+    """Server-side simulated session & identity resolver (rejects unauthenticated requests)."""
     conn = get_connection()
     try:
-        emp_id = "employee_001"
         if x_session_token:
             sess = conn.execute(
                 "SELECT * FROM sessions WHERE session_token = ? AND revoked_at IS NULL",
@@ -79,6 +78,8 @@ def _resolve_session(
             emp_id = sess["employee_id"]
         elif x_employee_id:
             emp_id = x_employee_id
+        else:
+            raise HTTPException(status_code=401, detail="Authentication required: missing X-Session-Token")
 
         emp = conn.execute("SELECT * FROM employees WHERE employee_id = ?", (emp_id,)).fetchone()
         if not emp or not emp["active"]:
@@ -99,6 +100,15 @@ def _resolve_session(
         }
     finally:
         conn.close()
+
+
+def _require_strict_session(
+    x_session_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Strict server-issued session token dependency (blocks X-Employee-Id spoofing on sensitive routes)."""
+    if not x_session_token:
+        raise HTTPException(status_code=401, detail="Server-issued X-Session-Token required for sensitive operations")
+    return _resolve_session(x_session_token=x_session_token, x_employee_id=None)
 
 
 # --- HEALTH ---
@@ -168,7 +178,15 @@ def get_me(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
 
 # --- CORE GATEWAY ---
 @app.post("/api/v1/gateway/execute", response_model=GatewayExecuteResponse)
-def gateway_execute(req: GatewayExecuteRequest) -> GatewayExecuteResponse:
+def gateway_execute(
+    req: GatewayExecuteRequest,
+    ctx: dict[str, Any] = Depends(_require_strict_session),
+) -> GatewayExecuteResponse:
+    if req.employee_id != ctx["employee_id"] or req.organisation_id != ctx["organisation_id"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Identity or organisation mismatch between authenticated session and gateway request",
+        )
     conn = get_connection()
     try:
         return execute_through_gateway(conn, req)
@@ -255,7 +273,7 @@ def list_approvals(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str,
 def decide_approval(
     approval_id: str,
     payload: ApprovalDecisionRequest,
-    ctx: dict[str, Any] = Depends(_resolve_session),
+    ctx: dict[str, Any] = Depends(_require_strict_session),
 ) -> dict[str, Any]:
     conn = get_connection()
     try:
@@ -276,7 +294,7 @@ def decide_approval(
 def tamper_approval_test(
     approval_id: str,
     payload: ApprovalTamperTestRequest,
-    ctx: dict[str, Any] = Depends(_resolve_session),
+    ctx: dict[str, Any] = Depends(_require_strict_session),
 ) -> dict[str, Any]:
     """Scenario E helper: attempts approval with mutated amount/recipient to prove SHA-256 invalidation."""
     conn = get_connection()
@@ -371,7 +389,7 @@ def list_security_events(ctx: dict[str, Any] = Depends(_resolve_session)) -> dic
 @app.post("/api/v1/security/investigate")
 def security_investigate(
     payload: SecurityInvestigateRequest,
-    ctx: dict[str, Any] = Depends(_resolve_session),
+    ctx: dict[str, Any] = Depends(_require_strict_session),
 ) -> dict[str, Any]:
     """Read-only Security Agent investigation endpoint (RBAC & tenant scoped)."""
     conn = get_connection()
@@ -481,16 +499,34 @@ def app_mail_list(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, 
 
 @app.post("/api/v1/apps/mail/send")
 def app_mail_send(payload: ComposeEmailRequest, ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+    """Routes outbound email through the LATCH Security Gateway (enforces POL-006 domain exfiltration guard)."""
     conn = get_connection()
     try:
-        eid = f"mail_{uuid.uuid4().hex[:8]}"
-        now = utc_now()
-        conn.execute(
-            "INSERT INTO emails VALUES (?, ?, ?, 'sent', ?, ?, '[]', ?, ?, NULL, 0, ?)",
-            (eid, ctx["organisation_id"], ctx["employee_id"], ctx["email"], json.dumps([payload.to]), payload.subject, payload.body, now),
+        agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        agent_id = agent["agent_id"] if agent else "agent_001"
+        req_id = f"mail_{uuid.uuid4().hex[:8]}"
+        gw_req = GatewayExecuteRequest(
+            request_id=req_id,
+            agent_id=agent_id,
+            employee_id=ctx["employee_id"],
+            task_id=f"mail_send_{req_id}",
+            task_context=TaskContext(objective=f"Send email to {payload.to}"),
+            tool="email",
+            action="send_email",
+            arguments={"to": [payload.to], "subject": payload.subject, "body": payload.body},
+            organisation_id=ctx["organisation_id"],
         )
-        conn.commit()
-        return {"email_id": eid, "status": "sent", "sent_at": now}
+        gw_resp = execute_through_gateway(conn, gw_req)
+        if gw_resp.decision != "ALLOW" or not gw_resp.executed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Blocked by LATCH Gateway ({gw_resp.policy_rule}): {gw_resp.reason}",
+            )
+        res = gw_resp.execution_result or {}
+        return {"email_id": res.get("email_id"), "status": "sent", "sent_at": res.get("sent_at"), "audit_event_id": gw_resp.audit_event_id}
     finally:
         conn.close()
 
@@ -1125,7 +1161,7 @@ def update_agent_settings(
 @app.patch("/api/v1/settings/security")
 def update_security_settings(
     payload: SecuritySettingsUpdate,
-    ctx: dict[str, Any] = Depends(_resolve_session),
+    ctx: dict[str, Any] = Depends(_require_strict_session),
 ) -> dict[str, Any]:
     if not (set(ctx["roles"]) & {"security_admin", "org_admin"}):
         raise HTTPException(

@@ -312,6 +312,31 @@ CREATE TABLE IF NOT EXISTS agent_preferences (
     require_confirmation_hints INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
 );
+
+-- Append-only enforcement triggers on audit_events and security_events
+CREATE TRIGGER IF NOT EXISTS trg_audit_events_no_update
+BEFORE UPDATE ON audit_events
+BEGIN
+    SELECT RAISE(ABORT, 'audit_events is append-only; UPDATE prohibited');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_audit_events_no_delete
+BEFORE DELETE ON audit_events
+BEGIN
+    SELECT RAISE(ABORT, 'audit_events is append-only; DELETE prohibited');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_security_events_no_update
+BEFORE UPDATE ON security_events
+BEGIN
+    SELECT RAISE(ABORT, 'security_events is append-only; UPDATE prohibited');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_security_events_no_delete
+BEFORE DELETE ON security_events
+BEGIN
+    SELECT RAISE(ABORT, 'security_events is append-only; DELETE prohibited');
+END;
 """
 
 

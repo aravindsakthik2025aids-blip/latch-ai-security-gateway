@@ -147,7 +147,11 @@ export function DriveApp({ windowId }: { windowId?: string }) {
           </div>
         )}
 
-        <div className="drv-file-list" role="list" aria-label={`${activeCategory} documents`}>
+        <div
+          className="drv-file-list"
+          role={visibleFiles.length > 0 ? "list" : undefined}
+          aria-label={`${activeCategory} documents`}
+        >
           {loadingList && files.length === 0 ? (
             <div className="drv-list-empty">Loading enterprise documents...</div>
           ) : visibleFiles.length === 0 ? (
