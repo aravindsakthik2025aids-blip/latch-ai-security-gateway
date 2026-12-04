@@ -1,6 +1,6 @@
 # 22 — Implementation Status
 
-**Last Updated:** 2026-12-04  
+**Last Updated:** 2026-12-05
 **Status:** DRAFT
 
 ## Purpose
@@ -29,7 +29,7 @@ Tracks verified implementation status across every LATCH module and deliverable.
 | Master `context/` knowledge base (`00`–`30`, `dataset/`, `references/`, `templates/`) + root `AGENTS.md` | Shared team foundation | `TESTED` | All 36 `context/` docs, links, 15-category safeguards, and 500-item catalogue verified with exit code `0`. |
 | Root `dataset/` synthetic company & 200-scenario evaluation dataset | Shared team foundation | `TESTED` | Generated deterministically (`seed=20261204`, 52 JSON files, 100 legitimate / 100 malicious); `validate_dataset.py` passed (`0` errors, reproducible) and `unittest` (`7/7` tests) passed. |
 
-### Product Feature Implementation Status (`VERIFIED` — Foundation Only, Coding Not Started)
+### Product Feature Implementation Status (`VERIFIED` by inspected source)
 
 > Per `DEC-008` ([05-TEAM-OWNERSHIP.md](./05-TEAM-OWNERSHIP.md)), tasks below are **dynamically assigned** across the five developers when implementation begins.
 
@@ -48,12 +48,15 @@ Tracks verified implementation status across every LATCH module and deliverable.
 | Audit logging (`GET /api/v1/audit/events`) | Dynamic | `backend/app/audit/` | `NOT STARTED` | Contains `__init__.py` only. |
 | Backend SQLite dataset loader / integration | Dynamic | `backend/app/models/` | `NOT STARTED` | Root `dataset/` JSON files are generated and validated; backend/SQLite integration paused pending review (`OQ-007`, `OQ-008`). |
 | Security & attack test suite (`SEC-01`–`SEC-15`) | Dynamic | `tests/` | `NOT STARTED` | Contains `__init__.py` only. |
-| Security Dashboard UI (Overview, Approvals, Audit, Agents) | Dynamic | `frontend/src/` | `NOT STARTED` | Minimal placeholder `App.tsx` only. |
-| Future extensions (Browser, Slack, Calendar, Code/Terminal) | — | — | `DEFERRED` | Explicitly out of V1 hackathon scope. |
+| React browser-interface preview | Dynamic | `frontend/src/` | `IMPLEMENTED` | Tabs, in-app history, address/search, session bookmarks/recents, and external-link handoff are implemented. Site security is explicitly not assessed; build validation remains unverified because npm is unavailable in this environment. |
+| Native Chromium browsing and website security assessment | Dynamic | `frontend/`, `backend/` | `DEFERRED` | No Electron/Chromium runtime or website-assessment API exists in the inspected project. Requires a separately approved architecture and API contract. |
+| Security Dashboard UI (Overview, Approvals, Audit, Agents) | Dynamic | `frontend/src/` | `NOT STARTED` | Browser preview is a separate interface; the dashboard views and their backend APIs remain unimplemented. |
+| Future extensions (Slack, Calendar, Code/Terminal) | — | — | `DEFERRED` | Deferred from the current product scope. |
 
 ## Decisions
 
 - **No Premature Coding (APPROVED):** Feature implementation and dataset generation remain paused until the project owner reviews and approves the `context/` foundation.
+- **Scoped Browser UI Authorization (APPROVED):** The product owner's 2026-12-05 request authorizes the React browser-interface preview only. Native Chromium browsing, website security assessment, and dashboard implementation remain unimplemented.
 
 ## Constraints
 
