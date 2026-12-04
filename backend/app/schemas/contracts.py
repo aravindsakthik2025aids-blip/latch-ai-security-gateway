@@ -41,17 +41,61 @@ class GatewayExecuteResponse(BaseModel):
 
 
 class ApprovalDecisionRequest(BaseModel):
-    reviewer_id: str = Field(..., min_length=1)
+    reviewer_id: str | None = None
     decision: ApprovalActionType
     comment: str = ""
     override_arguments: dict[str, Any] | None = None
 
 
 class ApprovalTamperTestRequest(BaseModel):
-    reviewer_id: str = Field(..., min_length=1)
+    reviewer_id: str | None = None
     tampered_amount: float | None = None
     tampered_recipient: str | None = None
     comment: str = "Simulated parameter tampering after approval submission"
+
+
+class SecurityInvestigateRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1000)
+
+
+class PersonalSettingsUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    theme: Literal["dark-navy", "high-contrast"] | None = None
+    density: Literal["comfortable", "compact"] | None = None
+    notifications_enabled: bool | None = None
+
+
+class AgentSettingsUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, min_length=1, max_length=300)
+    response_verbosity: Literal["concise", "detailed"] | None = None
+    require_confirmation_hints: bool | None = None
+
+
+class SecuritySettingsUpdate(BaseModel):
+    approval_threshold_usd: float = Field(..., ge=50.0, le=50000.0)
+
+
+class DriveReadRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    objective: str = Field(default="Inspect document in Enterprise Drive", min_length=1, max_length=500)
+
+
+class DatabaseSearchRequest(BaseModel):
+    table: str = Field(default="employees", min_length=1, max_length=64)
+    search: str = ""
+    department: str = ""
+    role: str = ""
+    status: str = ""
+    requested_fields: list[str] = Field(default_factory=list)
+    objective: str = Field(default="Search records in Company Database", min_length=1, max_length=500)
+
+
+class DatabaseReadRequest(BaseModel):
+    table: str = Field(default="employees", min_length=1, max_length=64)
+    record_id: str = Field(..., min_length=1, max_length=64)
+    requested_fields: list[str] = Field(default_factory=list)
+    objective: str = Field(default="Read record detail in Company Database", min_length=1, max_length=500)
 
 
 class AgentChatRequest(BaseModel):

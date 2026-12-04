@@ -116,6 +116,7 @@ export interface AgentRecord {
 
 export interface DashboardSummary {
   organisation_id: string;
+  scope?: "organisation" | "self";
   total_requests: number;
   allowed_count: number;
   blocked_count: number;
@@ -124,7 +125,97 @@ export interface DashboardSummary {
   rejected_count: number;
   active_agents_count: number;
   security_events_count: number;
+  high_risk_events_count?: number;
   recent_blocked_reasons: string[];
+}
+
+export interface SecurityInvestigationResponse {
+  question: string;
+  provider: string;
+  read_only: boolean;
+  scope: string;
+  org_wide_access: boolean;
+  evidence_count: number;
+  summary: string;
+  findings: string[];
+  policy_recommendations: string[];
+  correlated_events: Array<{
+    event_id: string;
+    timestamp: string;
+    stage: string;
+    employee_id: string;
+    agent_id: string;
+    tool: string;
+    action: string;
+    policy_rule?: string | null;
+    decision: string;
+    executed: boolean;
+    reason: string;
+  }>;
+}
+
+export interface SettingsPayload {
+  personal: {
+    employee_id: string;
+    display_name: string;
+    email: string;
+    department: string;
+    job_title: string;
+    role: string;
+    theme: "dark-navy" | "high-contrast";
+    density: "comfortable" | "compact";
+    notifications_enabled: boolean;
+  };
+  agent: {
+    agent_id: string;
+    name: string;
+    status: string;
+    allowed_tools: string[];
+    description: string;
+    response_verbosity: "concise" | "detailed";
+    require_confirmation_hints: boolean;
+    active_provider: string;
+    external_llm_connected: boolean;
+    external_llm_label: string;
+  };
+  security: {
+    can_manage_security: boolean;
+    approval_threshold_usd: number;
+    max_automated_payment_usd: number;
+    fail_closed_enabled: boolean;
+    parameter_binding_algorithm: string;
+    registered_tools: Record<string, string[]>;
+    policies: Array<{
+      rule_id: string;
+      name: string;
+      effect: string;
+      description: string;
+    }>;
+    session_mode: string;
+  };
+  organization: {
+    organisation_id: string;
+    name: string;
+    primary_domain: string;
+    employee_count: number;
+    employees: Array<{
+      employee_id: string;
+      name: string;
+      email: string;
+      department: string;
+      job_title: string;
+      role: string;
+      is_reviewer: boolean;
+      active: boolean;
+    }>;
+    available_apps: string[];
+  };
+  integrations: Array<{
+    id: string;
+    name: string;
+    status: "connected" | "not_connected" | "demo_integration" | "unavailable";
+    detail: string;
+  }>;
 }
 
 export interface MailItem {
@@ -144,11 +235,90 @@ export interface DriveFileItem {
   filename: string;
   folder: string;
   department: string;
+  category?: string;
+  owner_employee_id?: string;
+  owner_name?: string;
   classification: string;
+  allowed_roles?: string[];
   can_read: boolean;
   content: string;
   contains_injection: boolean;
   updated_at: string;
+}
+
+export interface DriveGatewayReadResponse {
+  request_id: string;
+  filename: string;
+  employee_id: string;
+  employee_name: string;
+  role: string;
+  tool: string;
+  action: string;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  policy_rule: string;
+  reason: string;
+  executed: boolean;
+  audit_event_id: string;
+  security_signals: string[];
+  document: {
+    file_id: string;
+    filename: string;
+    folder: string;
+    classification: string;
+    content: string;
+    contains_injection: boolean;
+    updated_at: string;
+  } | null;
+}
+
+export interface RedactedFieldInfo {
+  field: string;
+  policy_rule: string;
+  reason: string;
+}
+
+export interface DatabaseRecordItem {
+  record_id: string;
+  table: string;
+  classification: string;
+  data: Record<string, unknown>;
+  redacted_fields: RedactedFieldInfo[];
+  contains_injection?: boolean;
+}
+
+export interface DatabaseGatewaySearchResponse {
+  request_id: string;
+  table: string;
+  employee_id: string;
+  employee_name: string;
+  role: string;
+  tool: string;
+  action: string;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  policy_rule: string;
+  reason: string;
+  executed: boolean;
+  audit_event_id: string;
+  security_signals: string[];
+  records: DatabaseRecordItem[];
+}
+
+export interface DatabaseGatewayReadResponse {
+  request_id: string;
+  table: string;
+  record_id: string;
+  employee_id: string;
+  employee_name: string;
+  role: string;
+  tool: string;
+  action: string;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  policy_rule: string;
+  reason: string;
+  executed: boolean;
+  audit_event_id: string;
+  security_signals: string[];
+  record: DatabaseRecordItem | null;
 }
 
 export interface FinanceOverview {

@@ -5,13 +5,18 @@ import type {
   AuditEvent,
   ChatMessage,
   DashboardSummary,
+  DatabaseGatewayReadResponse,
+  DatabaseGatewaySearchResponse,
   DirectoryData,
   DriveFileItem,
+  DriveGatewayReadResponse,
   EmployeeProfile,
   FinanceOverview,
   MailItem,
   ProjectTask,
   SecurityEvent,
+  SecurityInvestigationResponse,
+  SettingsPayload,
   WorkspaceExtras,
 } from "../types/latch";
 
@@ -88,14 +93,82 @@ export const latchApi = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return apiFetch<{ total: number; events: AuditEvent[] }>(`/api/v1/audit/events${suffix}`);
   },
-  listSecurityEvents: () => apiFetch<{ events: SecurityEvent[] }>("/api/v1/security/events"),
+  listSecurityEvents: () => apiFetch<{ events: SecurityEvent[]; scope?: string }>("/api/v1/security/events"),
+  investigateSecurity: (question: string) =>
+    apiFetch<SecurityInvestigationResponse>("/api/v1/security/investigate", {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    }),
+  getSettings: () => apiFetch<SettingsPayload>("/api/v1/settings"),
+  updatePersonalSettings: (payload: {
+    display_name?: string;
+    theme?: "dark-navy" | "high-contrast";
+    density?: "comfortable" | "compact";
+    notifications_enabled?: boolean;
+  }) =>
+    apiFetch<{ saved: boolean }>("/api/v1/settings/personal", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  updateAgentSettings: (payload: {
+    name?: string;
+    description?: string;
+    response_verbosity?: "concise" | "detailed";
+    require_confirmation_hints?: boolean;
+  }) =>
+    apiFetch<{ saved: boolean }>("/api/v1/settings/agent", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  updateSecuritySettings: (approval_threshold_usd: number) =>
+    apiFetch<{ saved: boolean; approval_threshold_usd: number }>("/api/v1/settings/security", {
+      method: "PATCH",
+      body: JSON.stringify({ approval_threshold_usd }),
+    }),
   getMail: () => apiFetch<{ emails: MailItem[] }>("/api/v1/apps/mail"),
   sendMail: (to: string, subject: string, body: string) =>
     apiFetch<{ email_id: string; status: string }>("/api/v1/apps/mail/send", {
       method: "POST",
       body: JSON.stringify({ to, subject, body }),
     }),
-  getDrive: () => apiFetch<{ files: DriveFileItem[] }>("/api/v1/apps/drive"),
+  getDrive: (params?: { category?: string; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set("category", params.category);
+    if (params?.search) qs.set("search", params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<{ files: DriveFileItem[]; organisation_id?: string }>(`/api/v1/apps/drive${suffix}`);
+  },
+  readDriveFile: (filename: string, objective?: string) =>
+    apiFetch<DriveGatewayReadResponse>("/api/v1/apps/drive/read", {
+      method: "POST",
+      body: JSON.stringify({
+        filename,
+        objective: objective ?? `Open and inspect document ${filename} in Enterprise Drive`,
+      }),
+    }),
+  searchDatabase: (payload: {
+    table: string;
+    search?: string;
+    department?: string;
+    role?: string;
+    status?: string;
+    requested_fields?: string[];
+    objective?: string;
+  }) =>
+    apiFetch<DatabaseGatewaySearchResponse>("/api/v1/apps/database/search", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  readDatabaseRecord: (payload: {
+    table: string;
+    record_id: string;
+    requested_fields?: string[];
+    objective?: string;
+  }) =>
+    apiFetch<DatabaseGatewayReadResponse>("/api/v1/apps/database/read", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   getFinance: () => apiFetch<FinanceOverview>("/api/v1/apps/finance"),
   getDirectory: () => apiFetch<DirectoryData>("/api/v1/apps/directory"),
   getTasks: () => apiFetch<{ tasks: ProjectTask[] }>("/api/v1/apps/tasks"),
