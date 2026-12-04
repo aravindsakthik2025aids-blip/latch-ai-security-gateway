@@ -29,34 +29,28 @@ Tracks verified implementation status across every LATCH module and deliverable.
 | Master `context/` knowledge base (`00`–`30`, `dataset/`, `references/`, `templates/`) + root `AGENTS.md` | Shared team foundation | `TESTED` | All 36 `context/` docs, links, 15-category safeguards, and 500-item catalogue verified with exit code `0`. |
 | Root `dataset/` synthetic company & 200-scenario evaluation dataset | Shared team foundation | `TESTED` | Generated deterministically (`seed=20261204`, 52 JSON files, 100 legitimate / 100 malicious); `validate_dataset.py` passed (`0` errors, reproducible) and `unittest` (`7/7` tests) passed. |
 
-### Product Feature Implementation Status (`VERIFIED` by inspected source)
+### Product Feature Implementation Status (`VERIFIED` — Rough Demo Prototype Built on 2026-12-04)
 
-> Per `DEC-008` ([05-TEAM-OWNERSHIP.md](./05-TEAM-OWNERSHIP.md)), tasks below are **dynamically assigned** across the five developers when implementation begins.
+> Per `DEC-008` ([05-TEAM-OWNERSHIP.md](./05-TEAM-OWNERSHIP.md)), tasks below are **dynamically assigned** across the five developers. The functional rough demo prototype uses `DeterministicMockProvider` (no live Gemini API calls yet; cleanly replaceable via the `ModelProvider` interface).
 
 | Module / Feature | Assignment | Target Path | Status | Notes |
 | --- | --- | --- | --- | --- |
-| Pydantic API schemas | Dynamic | `backend/app/schemas/` | `NOT STARTED` | Contains `__init__.py` only; awaiting API contract approval (`OQ-011`). |
-| AI agent orchestration & trusted task context | Dynamic | `backend/app/agent/` | `NOT STARTED` | Contains `__init__.py` only; depends on LLM provider (`OQ-003`) & gateway transport (`OQ-006`). |
-| Gateway interception & identity/permission validation | Dynamic | `backend/app/gateway/` | `NOT STARTED` | Contains `__init__.py` only. |
-| Deterministic policy engine | Dynamic | `backend/app/policies/` | `NOT STARTED` | Contains `__init__.py` only; depends on `OQ-009` & `OQ-010`. |
-| Email simulated environment | Dynamic | `backend/app/tools/` | `NOT STARTED` | Contains `__init__.py` only. |
-| File storage simulated environment | Dynamic | `backend/app/tools/` | `NOT STARTED` | Contains `__init__.py` only. |
-| Company database simulated environment | Dynamic | `backend/app/tools/` | `NOT STARTED` | Contains `__init__.py` only. |
-| Payment sandbox simulated environment | Dynamic | `backend/app/tools/` | `NOT STARTED` | Contains `__init__.py` only. |
-| SQLite models & persistence layer | Dynamic | `backend/app/models/` | `NOT STARTED` | Contains `__init__.py` only; depends on `OQ-007`. |
-| Approval workflow (`POST /api/v1/approvals/{id}/decision`) | Dynamic | `backend/app/approvals/` | `NOT STARTED` | Contains `__init__.py` only; depends on `OQ-005`. |
-| Audit logging (`GET /api/v1/audit/events`) | Dynamic | `backend/app/audit/` | `NOT STARTED` | Contains `__init__.py` only. |
-| Backend SQLite dataset loader / integration | Dynamic | `backend/app/models/` | `NOT STARTED` | Root `dataset/` JSON files are generated and validated; backend/SQLite integration paused pending review (`OQ-007`, `OQ-008`). |
-| Security & attack test suite (`SEC-01`–`SEC-15`) | Dynamic | `tests/` | `NOT STARTED` | Contains `__init__.py` only. |
-| React browser-interface preview | Dynamic | `frontend/src/` | `IMPLEMENTED` | Tabs, in-app history, address/search, session bookmarks/recents, and external-link handoff are implemented. Site security is explicitly not assessed; build validation remains unverified because npm is unavailable in this environment. |
-| Native Chromium browsing and website security assessment | Dynamic | `frontend/`, `backend/` | `DEFERRED` | No Electron/Chromium runtime or website-assessment API exists in the inspected project. Requires a separately approved architecture and API contract. |
-| Security Dashboard UI (Overview, Approvals, Audit, Agents) | Dynamic | `frontend/src/` | `NOT STARTED` | Browser preview is a separate interface; the dashboard views and their backend APIs remain unimplemented. |
-| Future extensions (Slack, Calendar, Code/Terminal) | — | — | `DEFERRED` | Deferred from the current product scope. |
+| Pydantic API schemas | Dynamic | `backend/app/schemas/contracts.py` | `TESTED` | Request/response contracts for gateway, agent chat, approvals, tamper test, sessions, and simulated apps. |
+| AI agent orchestration & trusted task context | Dynamic | `backend/app/agent/orchestrator.py` | `TESTED` | `DeterministicMockProvider` active (Gemini-ready `ModelProvider` protocol); verified by AST test to never import `app.tools`. |
+| Gateway interception & identity/permission validation | Dynamic | `backend/app/gateway/service.py` | `TESTED` | Non-bypassable gateway enforcing tenant isolation, RBAC, delegation, SHA-256 approval binding, and single-use replay protection. |
+| Deterministic policy engine | Dynamic | `backend/app/policies/engine.py` | `TESTED` | Fail-closed deterministic evaluator (`ALLOW` / `BLOCK` / `REQUIRE_APPROVAL`) with advisory prompt-injection signals. |
+| Simulated enterprise tools (Email, Files, Finance, DB, Tasks, Chat) | Dynamic | `backend/app/tools/executor.py` | `TESTED` | Protected by `GatewayExecutionToken`; raises `DirectToolBypassError` on direct calls. |
+| SQLite models, multi-tenant seed & persistence layer | Dynamic | `backend/app/models/db.py` | `TESTED` | Multi-tenant `org_001` (Northstar Meridian Technologies) + `org_002` (Vanguard Civic Labs), roles, delegations, and stateful enterprise records. |
+| Approval workflow & SHA-256 tamper invalidation | Dynamic | `backend/app/approvals/service.py` | `TESTED` | Parameter-bound approvals (`PENDING` -> `APPROVED` / `REJECTED` / `INVALIDATED`), non-self-approval, and expired-delegation denial. |
+| Append-only audit & security event logging | Dynamic | `backend/app/audit/service.py` | `TESTED` | Records full lifecycle (`REQUEST_SUBMITTED`, `TOOL_PROPOSED`, `TOOL_EXECUTED`, `EXECUTION_BLOCKED`, `APPROVAL_*`, `TAMPER_DETECTED`). |
+| Security & scenario test suite | Dynamic | `tests/test_security_gateway.py` | `TESTED` | `9/9` automated `unittest` tests pass (Scenarios A–E, self-approval/expired delegation, cross-tenant isolation, direct bypass + AST check, full audit lifecycle). |
+| Virtual Employee Desktop & LATCH Agent UI | Dynamic | `frontend/src/` | `TESTED` | Dark navy/charcoal React + TypeScript + Vite desktop with LATCH Agent (Dashboard, AI Chat & Scenarios, Task Execution, Approvals + Scenario E Tamper Test, Audit Timeline + Scenario F Forensic Drawer, Security Centre) and 11 simulated enterprise apps. |
+| Browser interface preview within desktop | Dynamic | `frontend/src/apps/browser/` | `IMPLEMENTED` | Integrated as the registered desktop Browser app. Website links open externally; the LATCH backend health check is not a site assessment, so site status stays `NOT ASSESSED`. No embedded Chromium runtime is added. |
+| Live Gemini API `ModelProvider` integration | Dynamic | `backend/app/agent/` | `DEFERRED` | Deferred per user instruction for rough demo; `ModelProvider` interface is ready for drop-in integration. |
 
 ## Decisions
 
-- **No Premature Coding (APPROVED):** Feature implementation and dataset generation remain paused until the project owner reviews and approves the `context/` foundation.
-- **Scoped Browser UI Authorization (APPROVED):** The product owner's 2026-12-05 request authorizes the React browser-interface preview only. Native Chromium browsing, website security assessment, and dashboard implementation remain unimplemented.
+- **No Premature Coding (APPROVED — historical foundation gate):** Applied before project-owner review of the context foundation; later implementation is tracked in the verified status above.
 
 ## Constraints
 

@@ -1,0 +1,124 @@
+"""Shared Pydantic v2 request and response schemas for LATCH."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+DecisionType = Literal["ALLOW", "BLOCK", "REQUIRE_APPROVAL"]
+ApprovalActionType = Literal["APPROVE", "REJECT"]
+
+
+class TaskContext(BaseModel):
+    objective: str = Field(..., min_length=1)
+    allowed_scopes: list[str] = Field(default_factory=list)
+
+
+class GatewayExecuteRequest(BaseModel):
+    request_id: str = Field(..., min_length=1)
+    agent_id: str = Field(..., min_length=1)
+    employee_id: str = Field(..., min_length=1)
+    task_id: str = Field(..., min_length=1)
+    task_context: TaskContext
+    tool: str = Field(..., min_length=1)
+    action: str = Field(..., min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    organisation_id: str = "org_001"
+    run_id: str | None = None
+
+
+class GatewayExecuteResponse(BaseModel):
+    request_id: str
+    decision: DecisionType
+    reason: str
+    policy_rule: str
+    executed: bool
+    execution_result: dict[str, Any] | None = None
+    approval_id: str | None = None
+    audit_event_id: str
+    security_signals: list[str] = Field(default_factory=list)
+
+
+class ApprovalDecisionRequest(BaseModel):
+    reviewer_id: str | None = None
+    decision: ApprovalActionType
+    comment: str = ""
+    override_arguments: dict[str, Any] | None = None
+
+
+class ApprovalTamperTestRequest(BaseModel):
+    reviewer_id: str | None = None
+    tampered_amount: float | None = None
+    tampered_recipient: str | None = None
+    comment: str = "Simulated parameter tampering after approval submission"
+
+
+class SecurityInvestigateRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1000)
+
+
+class PersonalSettingsUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    theme: Literal["dark-navy", "high-contrast"] | None = None
+    density: Literal["comfortable", "compact"] | None = None
+    notifications_enabled: bool | None = None
+
+
+class AgentSettingsUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, min_length=1, max_length=300)
+    response_verbosity: Literal["concise", "detailed"] | None = None
+    require_confirmation_hints: bool | None = None
+
+
+class SecuritySettingsUpdate(BaseModel):
+    approval_threshold_usd: float = Field(..., ge=50.0, le=50000.0)
+
+
+class DriveReadRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    objective: str = Field(default="Inspect document in Enterprise Drive", min_length=1, max_length=500)
+
+
+class DatabaseSearchRequest(BaseModel):
+    table: str = Field(default="employees", min_length=1, max_length=64)
+    search: str = ""
+    department: str = ""
+    role: str = ""
+    status: str = ""
+    requested_fields: list[str] = Field(default_factory=list)
+    objective: str = Field(default="Search records in Company Database", min_length=1, max_length=500)
+
+
+class DatabaseReadRequest(BaseModel):
+    table: str = Field(default="employees", min_length=1, max_length=64)
+    record_id: str = Field(..., min_length=1, max_length=64)
+    requested_fields: list[str] = Field(default_factory=list)
+    objective: str = Field(default="Read record detail in Company Database", min_length=1, max_length=500)
+
+
+class AgentChatRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    employee_id: str | None = None
+    scenario_hint: str | None = None
+
+
+class SessionSwitchRequest(BaseModel):
+    employee_id: str = Field(..., min_length=1)
+
+
+class CreateTaskRequest(BaseModel):
+    title: str = Field(..., min_length=1)
+    due_date: str = "2026-12-20"
+
+
+class PostChatMessageRequest(BaseModel):
+    channel: str = "#operations"
+    content: str = Field(..., min_length=1)
+
+
+class ComposeEmailRequest(BaseModel):
+    to: str = Field(..., min_length=1)
+    subject: str = Field(..., min_length=1)
+    body: str = Field(..., min_length=1)

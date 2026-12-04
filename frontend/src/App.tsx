@@ -1,253 +1,270 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { AddressBar } from './components/AddressBar';
-import { BrowserTabStrip } from './components/BrowserTabStrip';
-import { Icon } from './components/Icons';
-import { SecurityPanel, type ServiceStatus } from './components/SecurityPanel';
-import { SiteHandoff } from './components/SiteHandoff';
-import { StartPage } from './components/StartPage';
-import { checkLatchHealth } from './services/latchApi';
-import { currentEntry, type BrowserTab, type PageEntry, type RecentSite } from './types/browser';
+import { useCallback, useEffect, useState } from "react";
+import { LatchAgentApp } from "./components/LatchAgentApp";
+import { SimulatedApps } from "./components/SimulatedApps";
+import { DesktopShell } from "./desktop/components/DesktopShell";
+import { SessionProvider } from "./shared/context/SessionContext";
+import { latchApi, setSessionCredentials } from "./services/api";
+import type {
+  AgentRecord,
+  AgentRun,
+  AppId,
+  ApprovalItem,
+  AuditEvent,
+  ChatMessage,
+  DashboardSummary,
+  DirectoryData,
+  DriveFileItem,
+  EmployeeProfile,
+  FinanceOverview,
+  MailItem,
+  ProjectTask,
+  SecurityEvent,
+  WorkspaceExtras,
+} from "./types/latch";
 
-let nextTabNumber = 1;
+const CORE_APPS: Array<{ id: AppId; label: string }> = [
+  { id: "latch", label: "LATCH Agent" },
+  { id: "mail", label: "Mail" },
+  { id: "drive", label: "Drive" },
+  { id: "finance", label: "Finance" },
+  { id: "directory", label: "Company Directory" },
+  { id: "tasks", label: "Tasks / Projects" },
+  { id: "chat", label: "Team Chat" },
+];
 
-function createTab(): BrowserTab {
-  return {
-    id: `tab-${nextTabNumber++}`,
-    history: [{ kind: 'start', title: 'New tab', url: '' }],
-    historyIndex: 0,
-  };
-}
+const EXTRA_APPS: Array<{ id: AppId; label: string }> = [
+  { id: "crm", label: "CRM" },
+  { id: "calendar", label: "Calendar" },
+  { id: "kb", label: "Knowledge Base" },
+  { id: "browser", label: "Controlled Browser" },
+  { id: "dev", label: "Developer Workspace" },
+];
 
-function resolveAddress(input: string): { url: string; error?: string } {
-  const value = input.trim();
-  if (!value) return { url: '', error: 'Enter a search or website address.' };
+function ClassicWorkspace({ onReturnToDesktop }: { onReturnToDesktop: () => void }) {
+  const [activeApp, setActiveApp] = useState<AppId>("latch");
+  const [backendHealthy, setBackendHealthy] = useState(false);
+  const [employees, setEmployees] = useState<EmployeeProfile[]>([]);
+  const [currentEmployee, setCurrentEmployee] = useState<EmployeeProfile | null>(null);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [agents, setAgents] = useState<AgentRecord[]>([]);
+  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
+  const [mail, setMail] = useState<MailItem[]>([]);
+  const [drive, setDrive] = useState<DriveFileItem[]>([]);
+  const [finance, setFinance] = useState<FinanceOverview | null>(null);
+  const [directory, setDirectory] = useState<DirectoryData | null>(null);
+  const [tasks, setTasks] = useState<ProjectTask[]>([]);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [extras, setExtras] = useState<WorkspaceExtras | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(value);
-  const looksLikeSearch = /\s/.test(value) || (!value.includes('.') && !/^localhost(?::\d+)?$/i.test(value));
-  const candidate = hasScheme
-    ? value
-    : looksLikeSearch
-      ? `https://www.google.com/search?q=${encodeURIComponent(value)}`
-      : `https://${value}`;
-
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return { url: '', error: 'Only http and https website addresses are supported.' };
+  const refreshAll = useCallback(async () => {
+    try {
+      const [
+        healthRes,
+        sumRes,
+        agRes,
+        runsRes,
+        aprRes,
+        audRes,
+        secRes,
+        mailRes,
+        driveRes,
+        finRes,
+        dirRes,
+        tasksRes,
+        chatRes,
+        extRes,
+      ] = await Promise.all([
+        latchApi.health(),
+        latchApi.getDashboardSummary(),
+        latchApi.listAgents(),
+        latchApi.listAgentRuns(),
+        latchApi.listApprovals(),
+        latchApi.listAuditEvents(),
+        latchApi.listSecurityEvents(),
+        latchApi.getMail(),
+        latchApi.getDrive(),
+        latchApi.getFinance(),
+        latchApi.getDirectory(),
+        latchApi.getTasks(),
+        latchApi.getChat(),
+        latchApi.getWorkspaceExtras(),
+      ]);
+      setBackendHealthy(healthRes.status === "ok");
+      setSummary(sumRes);
+      setAgents(agRes.agents);
+      setRuns(runsRes.runs);
+      setApprovals(aprRes.approvals);
+      setAuditEvents(audRes.events);
+      setSecurityEvents(secRes.events);
+      setMail(mailRes.emails);
+      setDrive(driveRes.files);
+      setFinance(finRes);
+      setDirectory(dirRes);
+      setTasks(tasksRes.tasks);
+      setChat(chatRes.messages);
+      setExtras(extRes);
+      setErrorBanner(null);
+    } catch (err) {
+      setBackendHealthy(false);
+      setErrorBanner(err instanceof Error ? err.message : "Unable to connect to LATCH backend at http://127.0.0.1:8000");
     }
-    if (!parsed.hostname || parsed.username || parsed.password) {
-      return { url: '', error: 'Enter a valid website address without embedded credentials.' };
-    }
-    return { url: parsed.href };
-  } catch {
-    return { url: '', error: 'That search or website address is not valid.' };
-  }
-}
-
-function entryForUrl(url: string): PageEntry {
-  const parsed = new URL(url);
-  const isSearch = parsed.hostname === 'www.google.com' && parsed.pathname === '/search';
-  return {
-    kind: 'handoff',
-    title: isSearch ? 'Search results' : parsed.hostname.replace(/^www\./, ''),
-    url,
-  };
-}
-
-function App() {
-  const [tabs, setTabs] = useState<BrowserTab[]>(() => [createTab()]);
-  const [activeTabId, setActiveTabId] = useState(tabs[0].id);
-  const [address, setAddress] = useState('');
-  const [bookmarks, setBookmarks] = useState<string[]>([]);
-  const [recentSites, setRecentSites] = useState<RecentSite[]>([]);
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [feedback, setFeedback] = useState('');
-  const [serviceStatus, setServiceStatus] = useState<ServiceStatus>('checking');
-  const [serviceError, setServiceError] = useState('');
-
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
-  const entry = currentEntry(activeTab);
-  const isBookmarked = entry.url !== '' && bookmarks.includes(entry.url);
-  const canGoBack = activeTab.historyIndex > 0;
-  const canGoForward = activeTab.historyIndex < activeTab.history.length - 1;
-
-  useEffect(() => {
-    setAddress(entry.url);
-  }, [activeTabId, entry.url]);
-
-  useEffect(() => {
-    void runHealthCheck();
   }, []);
 
-  async function runHealthCheck() {
-    setServiceStatus('checking');
-    setServiceError('');
-    try {
-      const healthy = await checkLatchHealth();
-      setServiceStatus(healthy ? 'available' : 'unavailable');
-      if (!healthy) setServiceError('The health endpoint did not identify the expected LATCH service.');
-    } catch (error) {
-      setServiceStatus('unavailable');
-      setServiceError(error instanceof Error ? error.message : 'The LATCH health check failed.');
-    }
-  }
+  const switchEmployee = useCallback(
+    async (employeeId: string) => {
+      const sw = await latchApi.switchSession(employeeId);
+      setSessionCredentials(sw.session_token, sw.employee.employee_id);
+      setCurrentEmployee(sw.employee);
+      await refreshAll();
+    },
+    [refreshAll]
+  );
 
-  function navigate(input: string) {
-    const result = resolveAddress(input);
-    if (result.error) {
-      setFeedback(result.error);
-      return;
-    }
+  useEffect(() => {
+    void (async () => {
+      try {
+        const listRes = await latchApi.listEmployees();
+        setEmployees(listRes.employees);
+        await switchEmployee("employee_001");
+      } catch (err) {
+        setBackendHealthy(false);
+        setErrorBanner(err instanceof Error ? err.message : "Backend unreachable");
+      }
+    })();
+  }, [switchEmployee]);
 
-    const nextEntry = entryForUrl(result.url);
-    setTabs((currentTabs) => currentTabs.map((tab) => {
-      if (tab.id !== activeTabId) return tab;
-      const history = tab.history.slice(0, tab.historyIndex + 1);
-      history.push(nextEntry);
-      return { ...tab, history, historyIndex: history.length - 1 };
-    }));
-    setAddress(result.url);
-    setFeedback('');
-    setMenuOpen(false);
-  }
-
-  function submitAddress(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    navigate(address);
-  }
-
-  function moveHistory(offset: -1 | 1) {
-    const nextIndex = activeTab.historyIndex + offset;
-    if (nextIndex < 0 || nextIndex >= activeTab.history.length) return;
-    setTabs((currentTabs) => currentTabs.map((tab) =>
-      tab.id === activeTabId ? { ...tab, historyIndex: nextIndex } : tab,
-    ));
-    setAddress(activeTab.history[nextIndex].url);
-    setFeedback('');
-  }
-
-  function goHome() {
-    const homeEntry: PageEntry = { kind: 'start', title: 'New tab', url: '' };
-    setTabs((currentTabs) => currentTabs.map((tab) => {
-      if (tab.id !== activeTabId) return tab;
-      const history = tab.history.slice(0, tab.historyIndex + 1);
-      history.push(homeEntry);
-      return { ...tab, history, historyIndex: history.length - 1 };
-    }));
-    setAddress('');
-    setFeedback('');
-  }
-
-  function openNewTab() {
-    const newTab = createTab();
-    setTabs((currentTabs) => [...currentTabs, newTab]);
-    setActiveTabId(newTab.id);
-    setMenuOpen(false);
-    setFeedback('');
-  }
-
-  function closeTab(id: string) {
-    if (tabs.length === 1) {
-      const replacement = createTab();
-      setTabs([replacement]);
-      setActiveTabId(replacement.id);
-      return;
-    }
-
-    const closingIndex = tabs.findIndex((tab) => tab.id === id);
-    const remaining = tabs.filter((tab) => tab.id !== id);
-    setTabs(remaining);
-    if (id === activeTabId) {
-      setActiveTabId(remaining[Math.max(0, closingIndex - 1)].id);
-    }
-  }
-
-  function toggleBookmark() {
-    if (!entry.url) return;
-    setBookmarks((current) => current.includes(entry.url)
-      ? current.filter((url) => url !== entry.url)
-      : [...current, entry.url],
-    );
-  }
-
-  function recordOpenedSite() {
-    if (entry.kind !== 'handoff') return;
-    const site = { title: entry.title, url: entry.url };
-    setRecentSites((current) => [site, ...current.filter((item) => item.url !== site.url)].slice(0, 6));
-    setFeedback(`Opened ${entry.title} in a new tab in your existing browser.`);
-  }
+  const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
 
   return (
-    <div className="browser-shell">
-      <BrowserTabStrip
-        activeTabId={activeTabId}
-        onClose={closeTab}
-        onNew={openNewTab}
-        onSelect={(id) => { setActiveTabId(id); setFeedback(''); }}
-        tabs={tabs}
-      />
-      <AddressBar
-        canGoBack={canGoBack}
-        canGoForward={canGoForward}
-        canRefresh={entry.kind === 'start'}
-        isBookmarked={isBookmarked}
-        onBack={() => moveHistory(-1)}
-        onChange={setAddress}
-        onForward={() => moveHistory(1)}
-        onHome={goHome}
-        onOpenMenu={() => setMenuOpen((open) => !open)}
-        onOpenSecurity={() => setPanelOpen(true)}
-        onRefresh={() => window.location.reload()}
-        onSubmit={submitAddress}
-        onToggleBookmark={toggleBookmark}
-        value={address}
-      />
-
-      {menuOpen && (
-        <div className="browser-menu" role="menu">
-          <button onClick={openNewTab} role="menuitem" type="button"><Icon name="plus" />New tab</button>
-          <button onClick={() => { setPanelOpen(true); setMenuOpen(false); }} role="menuitem" type="button">
-            <Icon name="bookmark" />Bookmarks &amp; recent
-          </button>
-          <button onClick={() => { setPanelOpen(true); setMenuOpen(false); }} role="menuitem" type="button">
-            <Icon name="gate" />Site security details
-          </button>
-          <div className="menu-footer">LATCH web preview · no Chromium engine</div>
+    <div className="desktop-shell">
+      <header className="topbar">
+        <div className="brand-group">
+          <div className="brand-mark">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="4" stroke="#3B82F6" strokeWidth="2" />
+              <path d="M8 12H16M12 8V16" stroke="#93C5FD" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+            <span>LATCH</span>
+          </div>
+          <span className="org-pill">
+            {currentEmployee?.organisation_name ?? "Northstar Meridian Technologies"}
+          </span>
         </div>
-      )}
 
-      {feedback && (
-        <div className="feedback-message" role="status">
-          <span>{feedback}</span>
-          <button aria-label="Dismiss message" className="icon-button" onClick={() => setFeedback('')} type="button">
-            <Icon name="close" />
+        <div className="topbar-controls">
+          <div className="role-switcher">
+            <label htmlFor="emp-select">Demo Session</label>
+            <select
+              id="emp-select"
+              value={currentEmployee?.employee_id ?? "employee_001"}
+              onChange={(e) => void switchEmployee(e.target.value)}
+            >
+              {employees.map((e) => (
+                <option key={e.employee_id} value={e.employee_id}>
+                  {e.name} — {e.job_title} ({e.role})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button className="btn" onClick={onReturnToDesktop}>
+            Desktop OS
           </button>
+
+          <button
+            className="btn"
+            onClick={async () => {
+              await latchApi.resetDemo();
+              await switchEmployee(currentEmployee?.employee_id ?? "employee_001");
+            }}
+          >
+            Reset Demo
+          </button>
+
+          <span className={`health-pill ${backendHealthy ? "" : "offline"}`}>
+            <span className="health-dot" />
+            {backendHealthy ? "Gateway Live" : "Gateway Offline"}
+          </span>
         </div>
-      )}
+      </header>
 
-      {entry.kind === 'start'
-        ? <StartPage onNavigate={navigate} recentSites={recentSites} />
-        : <SiteHandoff onOpen={recordOpenedSite} title={entry.title} url={entry.url} />}
+      <div className="desktop-body">
+        <aside className="app-dock">
+          <div className="dock-section-label">Core Workspace</div>
+          {CORE_APPS.map((app) => (
+            <button
+              key={app.id}
+              className={`dock-btn ${activeApp === app.id ? "active" : ""}`}
+              onClick={() => setActiveApp(app.id)}
+            >
+              <span>{app.label}</span>
+              {app.id === "latch" && pendingCount > 0 && <span className="dock-badge">{pendingCount}</span>}
+            </button>
+          ))}
 
-      <footer className="app-footer">
-        <span><span className={`connection-dot ${serviceStatus}`} />LATCH API {serviceStatus === 'available' ? 'available' : serviceStatus === 'checking' ? 'checking' : 'unavailable'}</span>
-        <span>Website security is not assessed</span>
-      </footer>
+          <div className="dock-section-label">Enterprise Apps</div>
+          {EXTRA_APPS.map((app) => (
+            <button
+              key={app.id}
+              className={`dock-btn ${activeApp === app.id ? "active" : ""}`}
+              onClick={() => setActiveApp(app.id)}
+            >
+              <span>{app.label}</span>
+            </button>
+          ))}
+        </aside>
 
-      {panelOpen && (
-        <SecurityPanel
-          bookmarks={bookmarks}
-          onCheckHealth={runHealthCheck}
-          onClose={() => setPanelOpen(false)}
-          onNavigate={navigate}
-          recentSites={recentSites}
-          serviceError={serviceError}
-          serviceStatus={serviceStatus}
-          siteUrl={entry.url}
-        />
-      )}
+        <main className="workspace-main">
+          {errorBanner && <div className="alert alert-error">{errorBanner}</div>}
+
+          {activeApp === "latch" && currentEmployee ? (
+            <LatchAgentApp
+              currentEmployee={currentEmployee}
+              summary={summary}
+              agents={agents}
+              runs={runs}
+              approvals={approvals}
+              auditEvents={auditEvents}
+              securityEvents={securityEvents}
+              onRefreshAll={refreshAll}
+              onSwitchEmployee={switchEmployee}
+            />
+          ) : activeApp !== "latch" ? (
+            <SimulatedApps
+              activeApp={activeApp}
+              mail={mail}
+              drive={drive}
+              finance={finance}
+              directory={directory}
+              tasks={tasks}
+              chat={chat}
+              extras={extras}
+              onRefreshAll={refreshAll}
+            />
+          ) : (
+            <div className="card">Initialising LATCH Virtual Employee Desktop...</div>
+          )}
+        </main>
+      </div>
     </div>
+  );
+}
+
+export function App() {
+  const [workspaceMode, setWorkspaceMode] = useState<"desktop" | "classic">("desktop");
+
+  return (
+    <SessionProvider>
+      {workspaceMode === "classic" ? (
+        <ClassicWorkspace onReturnToDesktop={() => setWorkspaceMode("desktop")} />
+      ) : (
+        <DesktopShell onSwitchToClassic={() => setWorkspaceMode("classic")} />
+      )}
+    </SessionProvider>
   );
 }
 
