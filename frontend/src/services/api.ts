@@ -14,6 +14,8 @@ import type {
   DriveGatewayReadResponse,
   EmployeeProfile,
   FinanceOverview,
+  GatewayExecuteRequest,
+  GatewayExecuteResponse,
   MailItem,
   ProjectTask,
   SecurityEvent,
@@ -60,6 +62,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 export const latchApi = {
   health: () => apiFetch<{ status: string; service: string }>("/health"),
   listEmployees: () => apiFetch<{ employees: EmployeeProfile[] }>("/api/v1/auth/employees"),
+  getCurrentEmployee: () => apiFetch<{ employee: EmployeeProfile }>("/api/v1/auth/me"),
   switchSession: (employee_id: string) =>
     apiFetch<{ session_token: string; simulated_session: boolean; employee: EmployeeProfile }>("/api/v1/auth/switch", {
       method: "POST",
@@ -67,6 +70,11 @@ export const latchApi = {
     }),
   getDashboardSummary: () => apiFetch<DashboardSummary>("/api/v1/dashboard/summary"),
   listAgents: () => apiFetch<{ agents: AgentRecord[] }>("/api/v1/agents"),
+  executeGateway: (payload: GatewayExecuteRequest) =>
+    apiFetch<GatewayExecuteResponse>("/api/v1/gateway/execute", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   runAgentChat: (prompt: string, scenario_hint?: string) =>
     apiFetch<AgentRun>("/api/v1/agent/chat", {
       method: "POST",

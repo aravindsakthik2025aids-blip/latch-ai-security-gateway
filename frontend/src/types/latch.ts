@@ -43,6 +43,33 @@ export interface AgentRun {
   created_at: string;
 }
 
+export interface GatewayExecuteRequest {
+  request_id: string;
+  agent_id: string;
+  employee_id: string;
+  task_id: string;
+  task_context: {
+    objective: string;
+    allowed_scopes: string[];
+  };
+  tool: string;
+  action: string;
+  arguments: Record<string, unknown>;
+  organisation_id: string;
+}
+
+export interface GatewayExecuteResponse {
+  request_id: string;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  reason: string;
+  policy_rule: string;
+  executed: boolean;
+  execution_result?: Record<string, unknown> | null;
+  approval_id?: string | null;
+  audit_event_id: string;
+  security_signals: string[];
+}
+
 export interface ApprovalItem {
   approval_id: string;
   request_id: string;
