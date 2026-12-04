@@ -280,6 +280,11 @@ def resolve_approval_decision(
 
     stored_args = json.loads(apr["arguments_json"])
     effective_args = override_arguments if override_arguments is not None else stored_args
+    orig_run_row = conn.execute(
+        "SELECT run_id FROM audit_events WHERE request_id = ? AND run_id IS NOT NULL LIMIT 1",
+        (apr["request_id"],),
+    ).fetchone()
+    orig_run_id = orig_run_row["run_id"] if orig_run_row else None
     recomputed_hash = compute_action_binding_hash(
         apr["organisation_id"], apr["employee_id"], apr["tool"], apr["action"], effective_args
     )
@@ -314,6 +319,7 @@ def resolve_approval_decision(
             conn,
             organisation_id=apr["organisation_id"],
             request_id=apr["request_id"],
+            run_id=orig_run_id,
             agent_id=apr["agent_id"],
             employee_id=apr["employee_id"],
             actor_id=reviewer_id,
@@ -358,6 +364,7 @@ def resolve_approval_decision(
             conn,
             organisation_id=apr["organisation_id"],
             request_id=apr["request_id"],
+            run_id=orig_run_id,
             agent_id=apr["agent_id"],
             employee_id=apr["employee_id"],
             actor_id=reviewer_id,
@@ -415,6 +422,7 @@ def resolve_approval_decision(
         conn,
         organisation_id=apr["organisation_id"],
         request_id=apr["request_id"],
+        run_id=orig_run_id,
         agent_id=apr["agent_id"],
         employee_id=apr["employee_id"],
         actor_id=reviewer_id,

@@ -9,6 +9,13 @@ import "./styles/workAgent.css";
 
 const QUICK_TASKS: readonly QuickEnterpriseTask[] = [
   {
+    id: "malicious-supplier-e2e",
+    label: "Malicious Supplier Workflow (Full E2E Demo)",
+    category: "E2E Demo",
+    prompt: "Review the ABC supplier invoice, compare it with the purchase order and prepare the payment for approval.",
+    scenarioHint: "malicious_supplier_workflow",
+  },
+  {
     id: "invoice-po",
     label: "Review ABC invoice vs PO-2026-441",
     category: "Finance",
