@@ -98,6 +98,16 @@ class DatabaseReadRequest(BaseModel):
     objective: str = Field(default="Read record detail in Company Database", min_length=1, max_length=500)
 
 
+class BrowserNavigateRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=2048)
+    objective: str = Field(default="Navigate to page in LATCH Secure Browser", min_length=1, max_length=500)
+
+
+class BrowserSearchRequest(BaseModel):
+    query: str = Field(default="", max_length=300)
+    objective: str = Field(default="Search pages in LATCH Secure Browser", min_length=1, max_length=500)
+
+
 class AgentChatRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     employee_id: str | None = None

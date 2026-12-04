@@ -121,6 +121,32 @@ def investigate_security_query(
         else:
             summary = f"No unauthorised HR or salary access attempts are recorded in authorized scope ({scope_label})."
 
+    elif any(k in q for k in ("browser", "website", "webpage", "phishing", "url", "ssrf")):
+        brw_audits = [a for a in audits if a["tool"] == "browser"]
+        downstream_blocks = [
+            a for a in audits
+            if a["decision"] == "BLOCK" and a["tool"] in ("browser", "database", "files", "email")
+        ]
+        combined = (brw_audits + [b for b in downstream_blocks if b["tool"] != "browser"])[:12]
+        correlated = [_serialize_audit(a) for a in combined]
+        if brw_audits or downstream_blocks:
+            summary = (
+                f"Correlated {len(brw_audits)} browser gateway event(s) and {len(downstream_blocks)} blocked "
+                f"security action(s) in authorized scope ({scope_label}). Webpage instructions never bypassed LATCH."
+            )
+            for ev in brw_audits[:5]:
+                args = json.loads(ev["arguments_json"])
+                findings.append(
+                    f"Browser {ev['action']} on '{args.get('url', args.get('query', '?'))}' -> {ev['decision']} ({ev['policy_rule']}): {ev['reason']}"
+                )
+            for blk in [b for b in downstream_blocks if b["tool"] != "browser"][:5]:
+                findings.append(
+                    f"Blocked downstream cross-app proposal {blk['tool']}.{blk['action']} ({blk['policy_rule']}): {blk['reason']}"
+                )
+            recommendations.append("Keep SSRF/scheme validation (POL-007) and untrusted-content isolation active across all browser tools.")
+        else:
+            summary = f"No browser or webpage security events were found in authorized scope ({scope_label})."
+
     elif any(k in q for k in ("database", "employee data", "employee-data", "bank", "government", "record")):
         db_audits = [a for a in audits if a["tool"] == "database"]
         blocked_db = [a for a in db_audits if a["decision"] == "BLOCK"]
