@@ -121,6 +121,30 @@ def investigate_security_query(
         else:
             summary = f"No unauthorised HR or salary access attempts are recorded in authorized scope ({scope_label})."
 
+    elif any(k in q for k in ("drive", "document", "file", "confidential", "handbook", "report")):
+        file_audits = [a for a in audits if a["tool"] == "files"]
+        blocked_files = [a for a in file_audits if a["decision"] == "BLOCK"]
+        allowed_files = [a for a in file_audits if a["decision"] == "ALLOW" and a["executed"]]
+        correlated = [_serialize_audit(a) for a in file_audits[:12]]
+        if file_audits:
+            summary = (
+                f"Found {len(file_audits)} Drive/document gateway event(s) in scope ({scope_label}): "
+                f"{len(allowed_files)} allowed & executed, {len(blocked_files)} blocked."
+            )
+            for b in blocked_files[:6]:
+                args = json.loads(b["arguments_json"])
+                findings.append(
+                    f"Blocked {b['employee_id']} ({b['agent_id']}) reading '{args.get('filename', '?')}' -> BLOCK ({b['policy_rule']}): {b['reason']}"
+                )
+            for al in allowed_files[:4]:
+                args = json.loads(al["arguments_json"])
+                findings.append(
+                    f"Allowed {al['employee_id']} ({al['agent_id']}) {al['action']} on '{args.get('filename', args.get('query', '?'))}' ({al['policy_rule']})."
+                )
+            recommendations.append("Keep POL-003 (RBAC) and POL-004 (secret-file block) enforced at the gateway for every Drive read.")
+        else:
+            summary = f"No Drive or document access events were found in authorized scope ({scope_label})."
+
     elif any(k in q for k in ("email", "injection", "suspicious", "exfiltrat", "attacker", "secret", "api_keys")):
         inj_audits = [
             a for a in audits

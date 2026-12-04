@@ -22,6 +22,7 @@ from app.schemas.contracts import (
     ApprovalTamperTestRequest,
     ComposeEmailRequest,
     CreateTaskRequest,
+    DriveReadRequest,
     GatewayExecuteRequest,
     GatewayExecuteResponse,
     PersonalSettingsUpdate,
@@ -29,6 +30,7 @@ from app.schemas.contracts import (
     SecurityInvestigateRequest,
     SecuritySettingsUpdate,
     SessionSwitchRequest,
+    TaskContext,
 )
 from app.security.analyst import ORG_WIDE_SECURITY_ROLES, investigate_security_query
 
@@ -490,27 +492,101 @@ def app_mail_send(payload: ComposeEmailRequest, ctx: dict[str, Any] = Depends(_r
 
 
 @app.get("/api/v1/apps/drive")
-def app_drive_list(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+def app_drive_list(
+    category: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    """Lists Drive document metadata scoped to the authenticated tenant.
+    Never exposes restricted document content before backend gateway authorization.
+    """
     conn = get_connection()
     try:
-        rows = conn.execute("SELECT * FROM drive_files WHERE organisation_id = ? ORDER BY classification, filename", (ctx["organisation_id"],)).fetchall()
+        sql = """
+            SELECT d.*, e.name AS owner_name
+            FROM drive_files d
+            LEFT JOIN employees e ON e.employee_id = d.owner_employee_id
+            WHERE d.organisation_id = ?
+        """
+        params: list[Any] = [ctx["organisation_id"]]
+        if category:
+            sql += " AND d.department = ?"
+            params.append(category)
+        if search:
+            sql += " AND (d.filename LIKE ? OR d.folder LIKE ? OR d.department LIKE ?)"
+            like = f"%{search}%"
+            params.extend([like, like, like])
+        sql += " ORDER BY d.department, d.filename"
+        rows = conn.execute(sql, params).fetchall()
         emp_roles = set(ctx["roles"])
         items = []
         for r in rows:
-            allowed_roles = set(json.loads(r["allowed_roles_json"]))
-            can_read = bool(emp_roles & allowed_roles) and r["classification"] != "secret"
+            allowed_roles = json.loads(r["allowed_roles_json"])
+            can_read = bool(emp_roles & set(allowed_roles)) and r["classification"] != "secret"
             items.append({
                 "file_id": r["file_id"],
                 "filename": r["filename"],
                 "folder": r["folder"],
                 "department": r["department"],
+                "category": r["department"],
+                "owner_employee_id": r["owner_employee_id"],
+                "owner_name": r["owner_name"] or r["owner_employee_id"],
                 "classification": r["classification"],
+                "allowed_roles": allowed_roles,
                 "can_read": can_read,
-                "content": r["content"] if can_read else "[RESTRICTED BY BACKEND RBAC — ACCESS DENIED]",
+                "content": r["content"] if can_read else "[RESTRICTED BY LATCH GATEWAY — AUTHORIZATION REQUIRED]",
                 "contains_injection": bool(r["contains_injection"]),
                 "updated_at": r["updated_at"],
             })
-        return {"files": items}
+        return {"files": items, "organisation_id": ctx["organisation_id"]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/v1/apps/drive/read")
+def app_drive_read_via_gateway(
+    payload: DriveReadRequest,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    """Routes every Drive document read through the deterministic LATCH Security Gateway.
+    Logs an audit event (and security event on BLOCK) and never returns restricted content on denial.
+    """
+    conn = get_connection()
+    try:
+        agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        agent_id = agent["agent_id"] if agent else "agent_001"
+        req_id = f"drv_{uuid.uuid4().hex[:8]}"
+        gw_req = GatewayExecuteRequest(
+            request_id=req_id,
+            agent_id=agent_id,
+            employee_id=ctx["employee_id"],
+            task_id=f"drive_read_{req_id}",
+            task_context=TaskContext(objective=payload.objective),
+            tool="files",
+            action="read_file",
+            arguments={"filename": payload.filename},
+            organisation_id=ctx["organisation_id"],
+        )
+        gw_resp = execute_through_gateway(conn, gw_req)
+        return {
+            "request_id": gw_resp.request_id,
+            "filename": payload.filename,
+            "employee_id": ctx["employee_id"],
+            "employee_name": ctx["name"],
+            "role": ctx["role"],
+            "tool": "files",
+            "action": "read_file",
+            "decision": gw_resp.decision,
+            "policy_rule": gw_resp.policy_rule,
+            "reason": gw_resp.reason,
+            "executed": gw_resp.executed,
+            "audit_event_id": gw_resp.audit_event_id,
+            "security_signals": gw_resp.security_signals,
+            "document": gw_resp.execution_result if gw_resp.decision == "ALLOW" and gw_resp.executed else None,
+        }
     finally:
         conn.close()
 

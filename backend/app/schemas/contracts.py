@@ -76,6 +76,11 @@ class SecuritySettingsUpdate(BaseModel):
     approval_threshold_usd: float = Field(..., ge=50.0, le=50000.0)
 
 
+class DriveReadRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    objective: str = Field(default="Inspect document in Enterprise Drive", min_length=1, max_length=500)
+
+
 class AgentChatRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     employee_id: str | None = None

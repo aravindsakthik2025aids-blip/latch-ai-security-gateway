@@ -7,6 +7,7 @@ import type {
   DashboardSummary,
   DirectoryData,
   DriveFileItem,
+  DriveGatewayReadResponse,
   EmployeeProfile,
   FinanceOverview,
   MailItem,
@@ -128,7 +129,21 @@ export const latchApi = {
       method: "POST",
       body: JSON.stringify({ to, subject, body }),
     }),
-  getDrive: () => apiFetch<{ files: DriveFileItem[] }>("/api/v1/apps/drive"),
+  getDrive: (params?: { category?: string; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set("category", params.category);
+    if (params?.search) qs.set("search", params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<{ files: DriveFileItem[]; organisation_id?: string }>(`/api/v1/apps/drive${suffix}`);
+  },
+  readDriveFile: (filename: string, objective?: string) =>
+    apiFetch<DriveGatewayReadResponse>("/api/v1/apps/drive/read", {
+      method: "POST",
+      body: JSON.stringify({
+        filename,
+        objective: objective ?? `Open and inspect document ${filename} in Enterprise Drive`,
+      }),
+    }),
   getFinance: () => apiFetch<FinanceOverview>("/api/v1/apps/finance"),
   getDirectory: () => apiFetch<DirectoryData>("/api/v1/apps/directory"),
   getTasks: () => apiFetch<{ tasks: ProjectTask[] }>("/api/v1/apps/tasks"),

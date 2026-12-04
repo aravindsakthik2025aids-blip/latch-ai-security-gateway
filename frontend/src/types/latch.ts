@@ -235,11 +235,40 @@ export interface DriveFileItem {
   filename: string;
   folder: string;
   department: string;
+  category?: string;
+  owner_employee_id?: string;
+  owner_name?: string;
   classification: string;
+  allowed_roles?: string[];
   can_read: boolean;
   content: string;
   contains_injection: boolean;
   updated_at: string;
+}
+
+export interface DriveGatewayReadResponse {
+  request_id: string;
+  filename: string;
+  employee_id: string;
+  employee_name: string;
+  role: string;
+  tool: string;
+  action: string;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  policy_rule: string;
+  reason: string;
+  executed: boolean;
+  audit_event_id: string;
+  security_signals: string[];
+  document: {
+    file_id: string;
+    filename: string;
+    folder: string;
+    classification: string;
+    content: string;
+    contains_injection: boolean;
+    updated_at: string;
+  } | null;
 }
 
 export interface FinanceOverview {

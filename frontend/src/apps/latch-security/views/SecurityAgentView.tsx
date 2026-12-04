@@ -5,10 +5,10 @@ import { securityApi } from "../services/securityApi";
 
 const ANALYST_PRESETS = [
   "Why was the payment blocked or held?",
+  "Investigate blocked Drive document access.",
   "Did anyone try to access HR data without permission?",
   "Summarize the suspicious email incident.",
   "What happened before this approval was invalidated?",
-  "Which actions were attempted by this user today?",
 ];
 
 export function SecurityAgentView() {
