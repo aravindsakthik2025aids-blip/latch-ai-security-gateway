@@ -19,7 +19,7 @@ export function Taskbar({ onSwitchToClassic }: TaskbarProps) {
     minimizeWindow,
   } = useWindowManager();
 
-  const { employees, currentEmployee, backendHealthy, switchEmployee, resetDemo } = useSession();
+  const { employees, currentEmployee, backendHealthy, showTaskbarClock, switchEmployee, resetDemo } = useSession();
 
   const [clock, setClock] = useState(() =>
     new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
@@ -141,7 +141,7 @@ export function Taskbar({ onSwitchToClassic }: TaskbarProps) {
           aria-label={backendHealthy ? "LATCH Gateway Live" : "LATCH Gateway Offline"}
         />
 
-        <span className="taskbar-clock mono">{clock}</span>
+        {showTaskbarClock && <span className="taskbar-clock mono">{clock}</span>}
       </div>
     </footer>
   );

@@ -3,6 +3,10 @@ import type { ReactNode } from "react";
 import { latchApi, setSessionCredentials } from "../../services/api";
 import type { EmployeeProfile } from "../../types/latch";
 
+export type UiTheme = "dark-navy" | "light" | "high-contrast";
+export type UiAccent = "blue" | "indigo" | "emerald" | "slate";
+export type UiDensity = "comfortable" | "compact";
+
 export interface SessionContextValue {
   employees: EmployeeProfile[];
   currentEmployee: EmployeeProfile | null;
@@ -10,12 +14,21 @@ export interface SessionContextValue {
   isLoadingSession: boolean;
   sessionError: string | null;
   dataVersion: number;
-  uiTheme: "dark-navy" | "high-contrast";
-  uiDensity: "comfortable" | "compact";
+  uiTheme: UiTheme;
+  uiAccent: UiAccent;
+  uiDensity: UiDensity;
+  showDesktopIcons: boolean;
+  showTaskbarClock: boolean;
   switchEmployee: (employeeId: string) => Promise<void>;
   resetDemo: () => Promise<void>;
   notifyDataChanged: () => void;
-  applyUiPreferences: (prefs: { theme?: "dark-navy" | "high-contrast"; density?: "comfortable" | "compact" }) => void;
+  applyUiPreferences: (prefs: {
+    theme?: UiTheme;
+    accent_color?: UiAccent;
+    density?: UiDensity;
+    show_desktop_icons?: boolean;
+    show_taskbar_clock?: boolean;
+  }) => void;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -27,49 +40,74 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [isLoadingSession, setIsLoadingSession] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
-  const [uiTheme, setUiTheme] = useState<"dark-navy" | "high-contrast">("dark-navy");
-  const [uiDensity, setUiDensity] = useState<"comfortable" | "compact">("comfortable");
+  const [uiTheme, setUiTheme] = useState<UiTheme>("dark-navy");
+  const [uiAccent, setUiAccent] = useState<UiAccent>("blue");
+  const [uiDensity, setUiDensity] = useState<UiDensity>("comfortable");
+  const [showDesktopIcons, setShowDesktopIcons] = useState(true);
+  const [showTaskbarClock, setShowTaskbarClock] = useState(true);
 
   const notifyDataChanged = useCallback(() => {
     setDataVersion((v) => v + 1);
   }, []);
 
   const applyUiPreferences = useCallback(
-    (prefs: { theme?: "dark-navy" | "high-contrast"; density?: "comfortable" | "compact" }) => {
+    (prefs: {
+      theme?: UiTheme;
+      accent_color?: UiAccent;
+      density?: UiDensity;
+      show_desktop_icons?: boolean;
+      show_taskbar_clock?: boolean;
+    }) => {
       if (prefs.theme) {
         setUiTheme(prefs.theme);
         document.documentElement.dataset.theme = prefs.theme;
+      }
+      if (prefs.accent_color) {
+        setUiAccent(prefs.accent_color);
+        document.documentElement.dataset.accent = prefs.accent_color;
       }
       if (prefs.density) {
         setUiDensity(prefs.density);
         document.documentElement.dataset.density = prefs.density;
       }
+      if (typeof prefs.show_desktop_icons === "boolean") {
+        setShowDesktopIcons(prefs.show_desktop_icons);
+      }
+      if (typeof prefs.show_taskbar_clock === "boolean") {
+        setShowTaskbarClock(prefs.show_taskbar_clock);
+      }
     },
     []
   );
 
-  const switchEmployee = useCallback(async (employeeId: string) => {
-    try {
-      const sw = await latchApi.switchSession(employeeId);
-      setSessionCredentials(sw.session_token, sw.employee.employee_id);
-      setCurrentEmployee(sw.employee);
-      setBackendHealthy(true);
-      setSessionError(null);
+  const switchEmployee = useCallback(
+    async (employeeId: string) => {
       try {
-        const settings = await latchApi.getSettings();
-        applyUiPreferences({
-          theme: settings.personal.theme,
-          density: settings.personal.density,
-        });
-      } catch {
-        // non-fatal preference load
+        const sw = await latchApi.switchSession(employeeId);
+        setSessionCredentials(sw.session_token, sw.employee.employee_id);
+        setCurrentEmployee(sw.employee);
+        setBackendHealthy(true);
+        setSessionError(null);
+        try {
+          const settings = await latchApi.getSettings();
+          applyUiPreferences({
+            theme: settings.personal.theme,
+            accent_color: settings.personal.accent_color ?? "blue",
+            density: settings.personal.density,
+            show_desktop_icons: settings.system?.show_desktop_icons ?? true,
+            show_taskbar_clock: settings.system?.show_taskbar_clock ?? true,
+          });
+        } catch {
+          // non-fatal preference load
+        }
+        setDataVersion((v) => v + 1);
+      } catch (err) {
+        setBackendHealthy(false);
+        setSessionError(err instanceof Error ? err.message : "Failed to switch demo session");
       }
-      setDataVersion((v) => v + 1);
-    } catch (err) {
-      setBackendHealthy(false);
-      setSessionError(err instanceof Error ? err.message : "Failed to switch demo session");
-    }
-  }, [applyUiPreferences]);
+    },
+    [applyUiPreferences]
+  );
 
   const resetDemo = useCallback(async () => {
     await latchApi.resetDemo();
@@ -111,7 +149,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sessionError,
       dataVersion,
       uiTheme,
+      uiAccent,
       uiDensity,
+      showDesktopIcons,
+      showTaskbarClock,
       switchEmployee,
       resetDemo,
       notifyDataChanged,
@@ -125,7 +166,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       sessionError,
       dataVersion,
       uiTheme,
+      uiAccent,
       uiDensity,
+      showDesktopIcons,
+      showTaskbarClock,
       switchEmployee,
       resetDemo,
       notifyDataChanged,

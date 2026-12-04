@@ -104,11 +104,28 @@ export const latchApi = {
   getSettings: () => apiFetch<SettingsPayload>("/api/v1/settings"),
   updatePersonalSettings: (payload: {
     display_name?: string;
-    theme?: "dark-navy" | "high-contrast";
+    theme?: "dark-navy" | "light" | "high-contrast";
+    accent_color?: "blue" | "indigo" | "emerald" | "slate";
     density?: "comfortable" | "compact";
     notifications_enabled?: boolean;
+    notify_security_alerts?: boolean;
+    notify_approvals?: boolean;
+    notify_work_agent?: boolean;
+    notify_system?: boolean;
+    language?: "en-US" | "en-GB";
+    date_format?: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+    time_format?: "24h" | "12h";
+    timezone?: "UTC" | "Asia/Kolkata" | "America/New_York" | "Europe/London";
   }) =>
     apiFetch<{ saved: boolean }>("/api/v1/settings/personal", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  updateSystemSettings: (payload: {
+    show_desktop_icons?: boolean;
+    show_taskbar_clock?: boolean;
+  }) =>
+    apiFetch<{ saved: boolean }>("/api/v1/settings/system", {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
@@ -117,6 +134,7 @@ export const latchApi = {
     description?: string;
     response_verbosity?: "concise" | "detailed";
     require_confirmation_hints?: boolean;
+    status?: "active" | "paused";
   }) =>
     apiFetch<{ saved: boolean }>("/api/v1/settings/agent", {
       method: "PATCH",
@@ -126,6 +144,11 @@ export const latchApi = {
     apiFetch<{ saved: boolean; approval_threshold_usd: number }>("/api/v1/settings/security", {
       method: "PATCH",
       body: JSON.stringify({ approval_threshold_usd }),
+    }),
+  updateOrganizationSettings: (name: string) =>
+    apiFetch<{ saved: boolean; name: string }>("/api/v1/settings/organization", {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
     }),
   getMail: () => apiFetch<{ emails: MailItem[] }>("/api/v1/apps/mail"),
   sendMail: (to: string, subject: string, body: string) =>

@@ -302,6 +302,7 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     theme TEXT NOT NULL DEFAULT 'dark-navy',
     density TEXT NOT NULL DEFAULT 'comfortable',
     notifications_enabled INTEGER NOT NULL DEFAULT 1,
+    prefs_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
 );
 
@@ -347,6 +348,10 @@ def init_db(db_path: Path | None = None, reset: bool = False) -> None:
     conn = get_connection(path)
     try:
         conn.executescript(SCHEMA_SQL)
+        # Non-destructive schema upgrade for existing SQLite files
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(user_preferences)").fetchall()}
+        if "prefs_json" not in cols:
+            conn.execute("ALTER TABLE user_preferences ADD COLUMN prefs_json TEXT NOT NULL DEFAULT '{}'")
         count = conn.execute("SELECT COUNT(*) FROM organisations").fetchone()[0]
         if count == 0:
             _seed_data(conn)

@@ -29,11 +29,13 @@ from app.schemas.contracts import (
     DriveReadRequest,
     GatewayExecuteRequest,
     GatewayExecuteResponse,
+    OrganizationSettingsUpdate,
     PersonalSettingsUpdate,
     PostChatMessageRequest,
     SecurityInvestigateRequest,
     SecuritySettingsUpdate,
     SessionSwitchRequest,
+    SystemSettingsUpdate,
     TaskContext,
 )
 from app.security.analyst import ORG_WIDE_SECURITY_ROLES, investigate_security_query
@@ -959,6 +961,31 @@ POLICY_CATALOG = [
 ]
 
 
+_DEFAULT_USER_PREFS: dict[str, Any] = {
+    "accent_color": "blue",
+    "notify_security_alerts": True,
+    "notify_approvals": True,
+    "notify_work_agent": True,
+    "notify_system": True,
+    "language": "en-US",
+    "date_format": "YYYY-MM-DD",
+    "time_format": "24h",
+    "timezone": "UTC",
+    "show_desktop_icons": True,
+    "show_taskbar_clock": True,
+}
+
+
+def _load_extra_prefs(pref_row: sqlite3.Row | None) -> dict[str, Any]:
+    merged = dict(_DEFAULT_USER_PREFS)
+    if pref_row and "prefs_json" in pref_row.keys() and pref_row["prefs_json"]:
+        try:
+            merged.update(json.loads(pref_row["prefs_json"]))
+        except Exception:
+            pass
+    return merged
+
+
 @app.get("/api/v1/settings")
 def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
     conn = get_connection()
@@ -971,6 +998,7 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
             "SELECT * FROM user_preferences WHERE employee_id = ?",
             (ctx["employee_id"],),
         ).fetchone()
+        extra = _load_extra_prefs(pref)
         agent = conn.execute(
             "SELECT * FROM agents WHERE organisation_id = ? AND employee_id = ? LIMIT 1",
             (ctx["organisation_id"], ctx["employee_id"]),
@@ -984,6 +1012,7 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
             else None
         )
         emps = []
+        dept_counts: dict[str, int] = {}
         for r in conn.execute(
             "SELECT employee_id, name, email, department, job_title, role, is_reviewer, active FROM employees WHERE organisation_id = ? ORDER BY employee_id",
             (ctx["organisation_id"],),
@@ -992,8 +1021,30 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
             d["is_reviewer"] = bool(d["is_reviewer"])
             d["active"] = bool(d["active"])
             emps.append(d)
+            dept_counts[d["department"]] = dept_counts.get(d["department"], 0) + 1
+
+        delegations = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT delegation_id, delegator_employee_id, delegate_employee_id, permission, starts_at, expires_at, revoked_at FROM delegations WHERE organisation_id = ?",
+                (ctx["organisation_id"],),
+            ).fetchall()
+        ]
+        active_sessions_count = conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE organisation_id = ? AND employee_id = ? AND revoked_at IS NULL",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()[0]
+        agent_runs_count = conn.execute(
+            "SELECT COUNT(*) FROM agent_runs WHERE organisation_id = ? AND employee_id = ?",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()[0]
+        audit_events_count = conn.execute(
+            "SELECT COUNT(*) FROM audit_events WHERE organisation_id = ?",
+            (ctx["organisation_id"],),
+        ).fetchone()[0]
 
         can_manage_security = bool(set(ctx["roles"]) & {"security_admin", "org_admin"})
+        can_manage_organization = "org_admin" in set(ctx["roles"])
 
         return {
             "personal": {
@@ -1003,9 +1054,37 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
                 "department": ctx["department"],
                 "job_title": ctx["job_title"],
                 "role": ctx["role"],
+                "organisation_name": org["name"] if org else ctx["organisation_name"],
                 "theme": pref["theme"] if pref else "dark-navy",
+                "accent_color": extra["accent_color"],
                 "density": pref["density"] if pref else "comfortable",
                 "notifications_enabled": bool(pref["notifications_enabled"]) if pref else True,
+                "notify_security_alerts": bool(extra["notify_security_alerts"]),
+                "notify_approvals": bool(extra["notify_approvals"]),
+                "notify_work_agent": bool(extra["notify_work_agent"]),
+                "notify_system": bool(extra["notify_system"]),
+                "language": extra["language"],
+                "date_format": extra["date_format"],
+                "time_format": extra["time_format"],
+                "timezone": extra["timezone"],
+            },
+            "system": {
+                "show_desktop_icons": bool(extra["show_desktop_icons"]),
+                "show_taskbar_clock": bool(extra["show_taskbar_clock"]),
+                "dock_position": "bottom",
+                "window_focus_mode": "click_to_focus",
+                "minimize_preserves_state": True,
+                "shortcuts": [
+                    {"keys": "Esc", "action": "Close App Launcher, Desktop Context Menu, or Forensic Drawer"},
+                    {"keys": "Enter / Space", "action": "Open selected row in LATCH Security or Company Database"},
+                    {"keys": "Double-click Titlebar", "action": "Maximize or restore active desktop window"},
+                ],
+                "storage": {
+                    "engine": "SQLite (local demo persistence)",
+                    "audit_events_count": audit_events_count,
+                    "agent_runs_count": agent_runs_count,
+                    "demo_reset_supported": True,
+                },
             },
             "agent": {
                 "agent_id": agent["agent_id"] if agent else "agent_001",
@@ -1018,6 +1097,7 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
                 "active_provider": ACTIVE_PROVIDER.name,
                 "external_llm_connected": False,
                 "external_llm_label": "Gemini API (Not Connected — Deterministic Mock Active)",
+                "runs_count": agent_runs_count,
             },
             "security": {
                 "can_manage_security": can_manage_security,
@@ -1027,23 +1107,36 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
                 "parameter_binding_algorithm": "SHA-256",
                 "registered_tools": {k: sorted(v) for k, v in REGISTERED_TOOLS.items()},
                 "policies": POLICY_CATALOG,
+                "delegations": delegations,
+                "active_sessions_count": active_sessions_count,
+                "audit_events_count": audit_events_count,
+                "audit_storage_note": "SQLite BEFORE UPDATE/DELETE triggers enforce append-only SQL behaviour locally; production deployments require external WORM/SIEM audit storage.",
                 "session_mode": "Server-side simulated session tokens (X-Session-Token)",
             },
             "organization": {
                 "organisation_id": org["organisation_id"] if org else ctx["organisation_id"],
                 "name": org["name"] if org else ctx["organisation_name"],
-                "primary_domain": org["primary_domain"] if org else "northstar-meridian.test",
+                "primary_domain": org["primary_domain"] if org else "northstar.local",
+                "can_manage_organization": can_manage_organization,
                 "employee_count": len(emps),
                 "employees": emps,
+                "teams": [{"name": dept, "member_count": cnt} for dept, cnt in sorted(dept_counts.items())],
                 "available_apps": ["Work Agent", "LATCH Security", "Settings", "Gmail", "Drive", "Browser", "Company Database", "Payments"],
             },
             "integrations": [
                 {"id": "latch-gateway", "name": "LATCH Security Gateway", "status": "connected", "detail": "Deterministic fail-closed policy enforcement active on all protected tools."},
                 {"id": "sqlite-audit", "name": "SQLite Audit & Approval Store", "status": "connected", "detail": "Append-only audit_events, security_events, and SHA-256 approval_requests."},
-                {"id": "simulated-tools", "name": "Simulated Enterprise Tools (Mail, Drive, Finance, DB)", "status": "demo_integration", "detail": "Local stateful sandbox gated by GatewayExecutionToken."},
+                {"id": "simulated-tools", "name": "Simulated Enterprise Tools (Mail, Drive, Finance, DB, Browser)", "status": "demo_integration", "detail": "Local stateful sandbox gated by single-use HMAC GatewayExecutionToken."},
                 {"id": "gemini-llm", "name": "Google Gemini Function-Calling API", "status": "not_connected", "detail": "Not configured; DeterministicMockProvider active as safe fallback."},
                 {"id": "external-siem", "name": "External SIEM / Webhook Export", "status": "unavailable", "detail": "Not implemented in this local hackathon environment."},
             ],
+            "about": {
+                "product_name": "LATCH — AI Agent Security Gateway",
+                "version": "0.6.0-demo",
+                "backend_status": "ok",
+                "gateway_mode": "Fail-Closed Deterministic",
+                "docs_url": "/docs",
+            },
         }
     finally:
         conn.close()
@@ -1066,24 +1159,41 @@ def update_personal_settings(
             "SELECT * FROM user_preferences WHERE employee_id = ?",
             (ctx["employee_id"],),
         ).fetchone()
+        extra = _load_extra_prefs(existing)
+        for key in (
+            "accent_color",
+            "notify_security_alerts",
+            "notify_approvals",
+            "notify_work_agent",
+            "notify_system",
+            "language",
+            "date_format",
+            "time_format",
+            "timezone",
+        ):
+            val = getattr(payload, key)
+            if val is not None:
+                extra[key] = val
+
         theme = payload.theme if payload.theme is not None else (existing["theme"] if existing else "dark-navy")
         density = payload.density if payload.density is not None else (existing["density"] if existing else "comfortable")
         notif = (
-            1 if payload.notifications_enabled else 0
+            (1 if payload.notifications_enabled else 0)
             if payload.notifications_enabled is not None
             else (existing["notifications_enabled"] if existing else 1)
         )
         conn.execute(
             """
-            INSERT INTO user_preferences (employee_id, theme, density, notifications_enabled, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO user_preferences (employee_id, theme, density, notifications_enabled, prefs_json, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(employee_id) DO UPDATE SET
                 theme = excluded.theme,
                 density = excluded.density,
                 notifications_enabled = excluded.notifications_enabled,
+                prefs_json = excluded.prefs_json,
                 updated_at = excluded.updated_at
             """,
-            (ctx["employee_id"], theme, density, notif, now),
+            (ctx["employee_id"], theme, density, notif, json.dumps(extra, sort_keys=True), now),
         )
         conn.commit()
         return {
@@ -1093,6 +1203,49 @@ def update_personal_settings(
                 "theme": theme,
                 "density": density,
                 "notifications_enabled": bool(notif),
+                **extra,
+            },
+        }
+    finally:
+        conn.close()
+
+
+@app.patch("/api/v1/settings/system")
+def update_system_settings(
+    payload: SystemSettingsUpdate,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        now = utc_now()
+        existing = conn.execute(
+            "SELECT * FROM user_preferences WHERE employee_id = ?",
+            (ctx["employee_id"],),
+        ).fetchone()
+        extra = _load_extra_prefs(existing)
+        if payload.show_desktop_icons is not None:
+            extra["show_desktop_icons"] = payload.show_desktop_icons
+        if payload.show_taskbar_clock is not None:
+            extra["show_taskbar_clock"] = payload.show_taskbar_clock
+        theme = existing["theme"] if existing else "dark-navy"
+        density = existing["density"] if existing else "comfortable"
+        notif = existing["notifications_enabled"] if existing else 1
+        conn.execute(
+            """
+            INSERT INTO user_preferences (employee_id, theme, density, notifications_enabled, prefs_json, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(employee_id) DO UPDATE SET
+                prefs_json = excluded.prefs_json,
+                updated_at = excluded.updated_at
+            """,
+            (ctx["employee_id"], theme, density, notif, json.dumps(extra, sort_keys=True), now),
+        )
+        conn.commit()
+        return {
+            "saved": True,
+            "system": {
+                "show_desktop_icons": bool(extra["show_desktop_icons"]),
+                "show_taskbar_clock": bool(extra["show_taskbar_clock"]),
             },
         }
     finally:
@@ -1118,6 +1271,11 @@ def update_agent_settings(
                 "UPDATE agents SET name = ? WHERE agent_id = ?",
                 (payload.name.strip(), agent["agent_id"]),
             )
+        if payload.status is not None:
+            conn.execute(
+                "UPDATE agents SET status = ? WHERE agent_id = ?",
+                (payload.status, agent["agent_id"]),
+            )
         existing = conn.execute(
             "SELECT * FROM agent_preferences WHERE agent_id = ?",
             (agent["agent_id"],),
@@ -1129,7 +1287,7 @@ def update_agent_settings(
             existing["response_verbosity"] if existing else "concise"
         )
         hints = (
-            1 if payload.require_confirmation_hints else 0
+            (1 if payload.require_confirmation_hints else 0)
             if payload.require_confirmation_hints is not None
             else (existing["require_confirmation_hints"] if existing else 1)
         )
@@ -1150,6 +1308,7 @@ def update_agent_settings(
             "saved": True,
             "agent_id": agent["agent_id"],
             "name": payload.name.strip() if payload.name else agent["name"],
+            "status": payload.status if payload.status else agent["status"],
             "description": desc,
             "response_verbosity": verb,
             "require_confirmation_hints": bool(hints),
@@ -1199,5 +1358,48 @@ def update_security_settings(
             "saved": True,
             "approval_threshold_usd": float(payload.approval_threshold_usd),
         }
+    finally:
+        conn.close()
+
+
+@app.patch("/api/v1/settings/organization")
+def update_organization_settings(
+    payload: OrganizationSettingsUpdate,
+    ctx: dict[str, Any] = Depends(_require_strict_session),
+) -> dict[str, Any]:
+    if "org_admin" not in set(ctx["roles"]):
+        raise HTTPException(
+            status_code=403,
+            detail="Only Organisation Admin may modify organisation profile settings",
+        )
+    conn = get_connection()
+    try:
+        clean_name = payload.name.strip()
+        conn.execute(
+            "UPDATE organisations SET name = ? WHERE organisation_id = ?",
+            (clean_name, ctx["organisation_id"]),
+        )
+        record_audit_event(
+            conn,
+            organisation_id=ctx["organisation_id"],
+            request_id=f"orgcfg_{uuid.uuid4().hex[:8]}",
+            run_id=None,
+            agent_id="system_admin",
+            employee_id=ctx["employee_id"],
+            actor_id=ctx["employee_id"],
+            task_id="organization_settings_update",
+            task_objective="Update organisation profile name",
+            stage="SETTINGS_UPDATED",
+            tool="settings",
+            action="update_organization_name",
+            arguments={"name": clean_name},
+            policy_rule="POL-012",
+            decision="INFO",
+            reason=f"Organisation Admin updated organisation name to '{clean_name}'",
+            executed=True,
+            state_change=f"organisations.name={clean_name}",
+        )
+        conn.commit()
+        return {"saved": True, "name": clean_name}
     finally:
         conn.close()

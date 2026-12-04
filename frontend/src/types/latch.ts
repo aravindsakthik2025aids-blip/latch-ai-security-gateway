@@ -162,9 +162,33 @@ export interface SettingsPayload {
     department: string;
     job_title: string;
     role: string;
-    theme: "dark-navy" | "high-contrast";
+    organisation_name?: string;
+    theme: "dark-navy" | "light" | "high-contrast";
+    accent_color?: "blue" | "indigo" | "emerald" | "slate";
     density: "comfortable" | "compact";
     notifications_enabled: boolean;
+    notify_security_alerts?: boolean;
+    notify_approvals?: boolean;
+    notify_work_agent?: boolean;
+    notify_system?: boolean;
+    language?: "en-US" | "en-GB";
+    date_format?: "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY";
+    time_format?: "24h" | "12h";
+    timezone?: "UTC" | "Asia/Kolkata" | "America/New_York" | "Europe/London";
+  };
+  system?: {
+    show_desktop_icons: boolean;
+    show_taskbar_clock: boolean;
+    dock_position: string;
+    window_focus_mode: string;
+    minimize_preserves_state: boolean;
+    shortcuts: Array<{ keys: string; action: string }>;
+    storage: {
+      engine: string;
+      audit_events_count: number;
+      agent_runs_count: number;
+      demo_reset_supported: boolean;
+    };
   };
   agent: {
     agent_id: string;
@@ -177,6 +201,7 @@ export interface SettingsPayload {
     active_provider: string;
     external_llm_connected: boolean;
     external_llm_label: string;
+    runs_count?: number;
   };
   security: {
     can_manage_security: boolean;
@@ -191,12 +216,25 @@ export interface SettingsPayload {
       effect: string;
       description: string;
     }>;
+    delegations?: Array<{
+      delegation_id: string;
+      delegator_employee_id: string;
+      delegate_employee_id: string;
+      permission: string;
+      starts_at: string;
+      expires_at: string;
+      revoked_at?: string | null;
+    }>;
+    active_sessions_count?: number;
+    audit_events_count?: number;
+    audit_storage_note?: string;
     session_mode: string;
   };
   organization: {
     organisation_id: string;
     name: string;
     primary_domain: string;
+    can_manage_organization?: boolean;
     employee_count: number;
     employees: Array<{
       employee_id: string;
@@ -208,6 +246,7 @@ export interface SettingsPayload {
       is_reviewer: boolean;
       active: boolean;
     }>;
+    teams?: Array<{ name: string; member_count: number }>;
     available_apps: string[];
   };
   integrations: Array<{
@@ -216,6 +255,13 @@ export interface SettingsPayload {
     status: "connected" | "not_connected" | "demo_integration" | "unavailable";
     detail: string;
   }>;
+  about?: {
+    product_name: string;
+    version: string;
+    backend_status: string;
+    gateway_mode: string;
+    docs_url: string;
+  };
 }
 
 export interface MailItem {

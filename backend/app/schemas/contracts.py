@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 DecisionType = Literal["ALLOW", "BLOCK", "REQUIRE_APPROVAL"]
 ApprovalActionType = Literal["APPROVE", "REJECT"]
@@ -59,21 +59,50 @@ class SecurityInvestigateRequest(BaseModel):
 
 
 class PersonalSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
-    theme: Literal["dark-navy", "high-contrast"] | None = None
+    theme: Literal["dark-navy", "light", "high-contrast"] | None = None
+    accent_color: Literal["blue", "indigo", "emerald", "slate"] | None = None
     density: Literal["comfortable", "compact"] | None = None
     notifications_enabled: bool | None = None
+    notify_security_alerts: bool | None = None
+    notify_approvals: bool | None = None
+    notify_work_agent: bool | None = None
+    notify_system: bool | None = None
+    language: Literal["en-US", "en-GB"] | None = None
+    date_format: Literal["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY"] | None = None
+    time_format: Literal["24h", "12h"] | None = None
+    timezone: Literal["UTC", "Asia/Kolkata", "America/New_York", "Europe/London"] | None = None
+
+
+class SystemSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    show_desktop_icons: bool | None = None
+    show_taskbar_clock: bool | None = None
 
 
 class AgentSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, min_length=1, max_length=300)
     response_verbosity: Literal["concise", "detailed"] | None = None
     require_confirmation_hints: bool | None = None
+    status: Literal["active", "paused"] | None = None
 
 
 class SecuritySettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     approval_threshold_usd: float = Field(..., ge=50.0, le=50000.0)
+
+
+class OrganizationSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., min_length=2, max_length=120)
 
 
 class DriveReadRequest(BaseModel):
