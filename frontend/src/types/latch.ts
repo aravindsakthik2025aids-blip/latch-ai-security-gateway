@@ -271,6 +271,56 @@ export interface DriveGatewayReadResponse {
   } | null;
 }
 
+export interface RedactedFieldInfo {
+  field: string;
+  policy_rule: string;
+  reason: string;
+}
+
+export interface DatabaseRecordItem {
+  record_id: string;
+  table: string;
+  classification: string;
+  data: Record<string, unknown>;
+  redacted_fields: RedactedFieldInfo[];
+  contains_injection?: boolean;
+}
+
+export interface DatabaseGatewaySearchResponse {
+  request_id: string;
+  table: string;
+  employee_id: string;
+  employee_name: string;
+  role: string;
+  tool: string;
+  action: string;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  policy_rule: string;
+  reason: string;
+  executed: boolean;
+  audit_event_id: string;
+  security_signals: string[];
+  records: DatabaseRecordItem[];
+}
+
+export interface DatabaseGatewayReadResponse {
+  request_id: string;
+  table: string;
+  record_id: string;
+  employee_id: string;
+  employee_name: string;
+  role: string;
+  tool: string;
+  action: string;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  policy_rule: string;
+  reason: string;
+  executed: boolean;
+  audit_event_id: string;
+  security_signals: string[];
+  record: DatabaseRecordItem | null;
+}
+
 export interface FinanceOverview {
   invoices: Array<{
     invoice_id: string;

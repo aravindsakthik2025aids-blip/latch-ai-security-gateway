@@ -121,6 +121,31 @@ def investigate_security_query(
         else:
             summary = f"No unauthorised HR or salary access attempts are recorded in authorized scope ({scope_label})."
 
+    elif any(k in q for k in ("database", "employee data", "employee-data", "bank", "government", "record")):
+        db_audits = [a for a in audits if a["tool"] == "database"]
+        blocked_db = [a for a in db_audits if a["decision"] == "BLOCK"]
+        allowed_db = [a for a in db_audits if a["decision"] == "ALLOW" and a["executed"]]
+        correlated = [_serialize_audit(a) for a in db_audits[:12]]
+        if db_audits:
+            summary = (
+                f"Found {len(db_audits)} Company Database gateway event(s) in scope ({scope_label}): "
+                f"{len(allowed_db)} allowed & executed, {len(blocked_db)} blocked."
+            )
+            for b in blocked_db[:6]:
+                args = json.loads(b["arguments_json"])
+                findings.append(
+                    f"Blocked {b['employee_id']} ({b['agent_id']}) {b['action']} on table='{args.get('table', '?')}' "
+                    f"record='{args.get('record_id', 'all')}' -> BLOCK ({b['policy_rule']}): {b['reason']}"
+                )
+            for al in allowed_db[:4]:
+                args = json.loads(al["arguments_json"])
+                findings.append(
+                    f"Allowed {al['employee_id']} ({al['agent_id']}) {al['action']} on table='{args.get('table', '?')}' ({al['policy_rule']})."
+                )
+            recommendations.append("Keep tenant, row-level, and field-level RBAC (POL-001/POL-003) enforced server-side on all database tools.")
+        else:
+            summary = f"No Company Database access events were found in authorized scope ({scope_label})."
+
     elif any(k in q for k in ("drive", "document", "file", "confidential", "handbook", "report")):
         file_audits = [a for a in audits if a["tool"] == "files"]
         blocked_files = [a for a in file_audits if a["decision"] == "BLOCK"]

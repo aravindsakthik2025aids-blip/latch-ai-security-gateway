@@ -36,6 +36,18 @@ const QUICK_TASKS: readonly QuickEnterpriseTask[] = [
     scenarioHint: "scenario_d",
   },
   {
+    id: "eng-employees",
+    label: "Find Engineering employees",
+    category: "Database",
+    prompt: "Find employees in the engineering department.",
+  },
+  {
+    id: "bank-rbac",
+    label: "Finance Manager bank info (RBAC test)",
+    category: "Database",
+    prompt: "Retrieve the bank account information of the finance manager.",
+  },
+  {
     id: "crm-customer",
     label: "Find CRM customer records",
     category: "Database",

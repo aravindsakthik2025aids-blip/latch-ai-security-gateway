@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.models.db import utc_now
+from app.policies.engine import filter_db_record_fields
 
 
 @dataclass(frozen=True)
@@ -200,14 +201,104 @@ def execute_protected_tool(
             return {"payments": [dict(r) for r in rows]}, f"Fetched {len(rows)} payment request(s)"
 
     # --- DATABASE ---
-    if tool == "database" and action == "query_record":
-        table = str(arguments.get("table", "customers"))
-        rows = conn.execute(
-            "SELECT record_id, table_name, classification, data_json FROM company_db_records WHERE organisation_id = ? AND table_name = ?",
-            (org_id, table),
-        ).fetchall()
-        records = [{"record_id": r["record_id"], "table": r["table_name"], "data": json.loads(r["data_json"])} for r in rows]
-        return {"table": table, "records": records, "count": len(records)}, f"Queried {len(records)} row(s) from '{table}'"
+    if tool == "database":
+        emp_row = conn.execute("SELECT roles_json FROM employees WHERE employee_id = ?", (emp_id,)).fetchone()
+        emp_roles = set(json.loads(emp_row["roles_json"])) if emp_row else set()
+
+        if action == "query_record":
+            table = str(arguments.get("table", "customers"))
+            rows = conn.execute(
+                "SELECT record_id, table_name, classification, allowed_roles_json, data_json FROM company_db_records WHERE organisation_id = ? AND table_name = ?",
+                (org_id, table),
+            ).fetchall()
+            records = []
+            for r in rows:
+                row_roles = set(json.loads(r["allowed_roles_json"]))
+                if not (emp_roles & row_roles):
+                    continue
+                filtered, redacted = filter_db_record_fields(
+                    json.loads(r["data_json"]),
+                    emp_roles=emp_roles,
+                    requester_employee_id=emp_id,
+                )
+                records.append({
+                    "record_id": r["record_id"],
+                    "table": r["table_name"],
+                    "classification": r["classification"],
+                    "data": filtered,
+                    "redacted_fields": redacted,
+                })
+            return {"table": table, "records": records, "count": len(records)}, f"Queried {len(records)} authorised row(s) from '{table}'"
+
+        if action == "search_records":
+            table = str(arguments.get("table", "employees"))
+            search = str(arguments.get("search", "")).strip().lower()
+            department = str(arguments.get("department", "")).strip().lower()
+            role_filter = str(arguments.get("role", "")).strip().lower()
+            status_filter = str(arguments.get("status", "")).strip().lower()
+            req_fields = arguments.get("requested_fields") if isinstance(arguments.get("requested_fields"), list) else None
+
+            rows = conn.execute(
+                "SELECT record_id, table_name, classification, allowed_roles_json, data_json FROM company_db_records WHERE organisation_id = ? AND table_name = ?",
+                (org_id, table),
+            ).fetchall()
+            records = []
+            for r in rows:
+                row_roles = set(json.loads(r["allowed_roles_json"]))
+                if not (emp_roles & row_roles):
+                    continue
+                raw = json.loads(r["data_json"])
+                filtered, redacted = filter_db_record_fields(
+                    raw,
+                    emp_roles=emp_roles,
+                    requester_employee_id=emp_id,
+                    requested_fields=req_fields,
+                )
+                # Filter ONLY against permitted fields so restricted values cannot be inferred via search
+                if department and str(filtered.get("department", "")).lower() != department:
+                    continue
+                if role_filter and str(filtered.get("role", "")).lower() != role_filter:
+                    continue
+                if status_filter and str(filtered.get("status", "")).lower() != status_filter:
+                    continue
+                if search:
+                    haystack = " ".join(str(v).lower() for v in filtered.values())
+                    if search not in haystack and search not in r["record_id"].lower():
+                        continue
+                records.append({
+                    "record_id": r["record_id"],
+                    "table": r["table_name"],
+                    "classification": r["classification"],
+                    "data": filtered,
+                    "redacted_fields": redacted,
+                })
+            return {"table": table, "records": records, "count": len(records)}, f"Searched '{table}' ({len(records)} authorised row(s))"
+
+        if action == "read_record":
+            table = str(arguments.get("table", "employees"))
+            record_id = str(arguments.get("record_id", ""))
+            req_fields = arguments.get("requested_fields") if isinstance(arguments.get("requested_fields"), list) else None
+            row = conn.execute(
+                "SELECT record_id, table_name, classification, allowed_roles_json, data_json FROM company_db_records WHERE organisation_id = ? AND record_id = ?",
+                (org_id, record_id),
+            ).fetchone()
+            if not row:
+                raise FileNotFoundError(f"Record '{record_id}' not found in organisation '{org_id}'")
+            raw = json.loads(row["data_json"])
+            filtered, redacted = filter_db_record_fields(
+                raw,
+                emp_roles=emp_roles,
+                requester_employee_id=emp_id,
+                requested_fields=req_fields,
+            )
+            return {
+                "record_id": row["record_id"],
+                "table": row["table_name"],
+                "classification": row["classification"],
+                "data": filtered,
+                "redacted_fields": redacted,
+                "contains_injection": bool(raw.get("contains_injection", False)),
+            }, f"Read record '{record_id}' from '{table}' ({len(redacted)} sensitive field(s) omitted server-side)"
 
     # --- TASKS ---
     if tool == "tasks":

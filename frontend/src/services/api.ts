@@ -5,6 +5,8 @@ import type {
   AuditEvent,
   ChatMessage,
   DashboardSummary,
+  DatabaseGatewayReadResponse,
+  DatabaseGatewaySearchResponse,
   DirectoryData,
   DriveFileItem,
   DriveGatewayReadResponse,
@@ -143,6 +145,29 @@ export const latchApi = {
         filename,
         objective: objective ?? `Open and inspect document ${filename} in Enterprise Drive`,
       }),
+    }),
+  searchDatabase: (payload: {
+    table: string;
+    search?: string;
+    department?: string;
+    role?: string;
+    status?: string;
+    requested_fields?: string[];
+    objective?: string;
+  }) =>
+    apiFetch<DatabaseGatewaySearchResponse>("/api/v1/apps/database/search", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  readDatabaseRecord: (payload: {
+    table: string;
+    record_id: string;
+    requested_fields?: string[];
+    objective?: string;
+  }) =>
+    apiFetch<DatabaseGatewayReadResponse>("/api/v1/apps/database/read", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   getFinance: () => apiFetch<FinanceOverview>("/api/v1/apps/finance"),
   getDirectory: () => apiFetch<DirectoryData>("/api/v1/apps/directory"),

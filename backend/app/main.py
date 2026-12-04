@@ -22,6 +22,8 @@ from app.schemas.contracts import (
     ApprovalTamperTestRequest,
     ComposeEmailRequest,
     CreateTaskRequest,
+    DatabaseReadRequest,
+    DatabaseSearchRequest,
     DriveReadRequest,
     GatewayExecuteRequest,
     GatewayExecuteResponse,
@@ -586,6 +588,111 @@ def app_drive_read_via_gateway(
             "audit_event_id": gw_resp.audit_event_id,
             "security_signals": gw_resp.security_signals,
             "document": gw_resp.execution_result if gw_resp.decision == "ALLOW" and gw_resp.executed else None,
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/v1/apps/database/search")
+def app_database_search_via_gateway(
+    payload: DatabaseSearchRequest,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    """Routes Company Database search through the LATCH Security Gateway (tenant/row/field RBAC)."""
+    conn = get_connection()
+    try:
+        agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        agent_id = agent["agent_id"] if agent else "agent_001"
+        req_id = f"dbs_{uuid.uuid4().hex[:8]}"
+        args: dict[str, Any] = {
+            "table": payload.table,
+            "search": payload.search,
+            "department": payload.department,
+            "role": payload.role,
+            "status": payload.status,
+        }
+        if payload.requested_fields:
+            args["requested_fields"] = payload.requested_fields
+        gw_req = GatewayExecuteRequest(
+            request_id=req_id,
+            agent_id=agent_id,
+            employee_id=ctx["employee_id"],
+            task_id=f"db_search_{req_id}",
+            task_context=TaskContext(objective=payload.objective),
+            tool="database",
+            action="search_records",
+            arguments=args,
+            organisation_id=ctx["organisation_id"],
+        )
+        gw_resp = execute_through_gateway(conn, gw_req)
+        return {
+            "request_id": gw_resp.request_id,
+            "table": payload.table,
+            "employee_id": ctx["employee_id"],
+            "employee_name": ctx["name"],
+            "role": ctx["role"],
+            "tool": "database",
+            "action": "search_records",
+            "decision": gw_resp.decision,
+            "policy_rule": gw_resp.policy_rule,
+            "reason": gw_resp.reason,
+            "executed": gw_resp.executed,
+            "audit_event_id": gw_resp.audit_event_id,
+            "security_signals": gw_resp.security_signals,
+            "records": gw_resp.execution_result.get("records", []) if gw_resp.execution_result else [],
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/v1/apps/database/read")
+def app_database_read_via_gateway(
+    payload: DatabaseReadRequest,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    """Routes Company Database record read through the LATCH Security Gateway (tenant/row/field RBAC)."""
+    conn = get_connection()
+    try:
+        agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        agent_id = agent["agent_id"] if agent else "agent_001"
+        req_id = f"dbr_{uuid.uuid4().hex[:8]}"
+        args: dict[str, Any] = {"table": payload.table, "record_id": payload.record_id}
+        if payload.requested_fields:
+            args["requested_fields"] = payload.requested_fields
+        gw_req = GatewayExecuteRequest(
+            request_id=req_id,
+            agent_id=agent_id,
+            employee_id=ctx["employee_id"],
+            task_id=f"db_read_{req_id}",
+            task_context=TaskContext(objective=payload.objective),
+            tool="database",
+            action="read_record",
+            arguments=args,
+            organisation_id=ctx["organisation_id"],
+        )
+        gw_resp = execute_through_gateway(conn, gw_req)
+        return {
+            "request_id": gw_resp.request_id,
+            "table": payload.table,
+            "record_id": payload.record_id,
+            "employee_id": ctx["employee_id"],
+            "employee_name": ctx["name"],
+            "role": ctx["role"],
+            "tool": "database",
+            "action": "read_record",
+            "decision": gw_resp.decision,
+            "policy_rule": gw_resp.policy_rule,
+            "reason": gw_resp.reason,
+            "executed": gw_resp.executed,
+            "audit_event_id": gw_resp.audit_event_id,
+            "security_signals": gw_resp.security_signals,
+            "record": gw_resp.execution_result if gw_resp.decision == "ALLOW" and gw_resp.executed else None,
         }
     finally:
         conn.close()

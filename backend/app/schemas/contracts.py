@@ -81,6 +81,23 @@ class DriveReadRequest(BaseModel):
     objective: str = Field(default="Inspect document in Enterprise Drive", min_length=1, max_length=500)
 
 
+class DatabaseSearchRequest(BaseModel):
+    table: str = Field(default="employees", min_length=1, max_length=64)
+    search: str = ""
+    department: str = ""
+    role: str = ""
+    status: str = ""
+    requested_fields: list[str] = Field(default_factory=list)
+    objective: str = Field(default="Search records in Company Database", min_length=1, max_length=500)
+
+
+class DatabaseReadRequest(BaseModel):
+    table: str = Field(default="employees", min_length=1, max_length=64)
+    record_id: str = Field(..., min_length=1, max_length=64)
+    requested_fields: list[str] = Field(default_factory=list)
+    objective: str = Field(default="Read record detail in Company Database", min_length=1, max_length=500)
+
+
 class AgentChatRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     employee_id: str | None = None
