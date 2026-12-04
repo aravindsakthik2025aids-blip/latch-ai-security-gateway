@@ -12,6 +12,8 @@ import type {
   MailItem,
   ProjectTask,
   SecurityEvent,
+  SecurityInvestigationResponse,
+  SettingsPayload,
   WorkspaceExtras,
 } from "../types/latch";
 
@@ -88,7 +90,38 @@ export const latchApi = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return apiFetch<{ total: number; events: AuditEvent[] }>(`/api/v1/audit/events${suffix}`);
   },
-  listSecurityEvents: () => apiFetch<{ events: SecurityEvent[] }>("/api/v1/security/events"),
+  listSecurityEvents: () => apiFetch<{ events: SecurityEvent[]; scope?: string }>("/api/v1/security/events"),
+  investigateSecurity: (question: string) =>
+    apiFetch<SecurityInvestigationResponse>("/api/v1/security/investigate", {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    }),
+  getSettings: () => apiFetch<SettingsPayload>("/api/v1/settings"),
+  updatePersonalSettings: (payload: {
+    display_name?: string;
+    theme?: "dark-navy" | "high-contrast";
+    density?: "comfortable" | "compact";
+    notifications_enabled?: boolean;
+  }) =>
+    apiFetch<{ saved: boolean }>("/api/v1/settings/personal", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  updateAgentSettings: (payload: {
+    name?: string;
+    description?: string;
+    response_verbosity?: "concise" | "detailed";
+    require_confirmation_hints?: boolean;
+  }) =>
+    apiFetch<{ saved: boolean }>("/api/v1/settings/agent", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  updateSecuritySettings: (approval_threshold_usd: number) =>
+    apiFetch<{ saved: boolean; approval_threshold_usd: number }>("/api/v1/settings/security", {
+      method: "PATCH",
+      body: JSON.stringify({ approval_threshold_usd }),
+    }),
   getMail: () => apiFetch<{ emails: MailItem[] }>("/api/v1/apps/mail"),
   sendMail: (to: string, subject: string, body: string) =>
     apiFetch<{ email_id: string; status: string }>("/api/v1/apps/mail/send", {

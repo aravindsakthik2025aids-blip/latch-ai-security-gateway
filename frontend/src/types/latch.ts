@@ -116,6 +116,7 @@ export interface AgentRecord {
 
 export interface DashboardSummary {
   organisation_id: string;
+  scope?: "organisation" | "self";
   total_requests: number;
   allowed_count: number;
   blocked_count: number;
@@ -124,7 +125,97 @@ export interface DashboardSummary {
   rejected_count: number;
   active_agents_count: number;
   security_events_count: number;
+  high_risk_events_count?: number;
   recent_blocked_reasons: string[];
+}
+
+export interface SecurityInvestigationResponse {
+  question: string;
+  provider: string;
+  read_only: boolean;
+  scope: string;
+  org_wide_access: boolean;
+  evidence_count: number;
+  summary: string;
+  findings: string[];
+  policy_recommendations: string[];
+  correlated_events: Array<{
+    event_id: string;
+    timestamp: string;
+    stage: string;
+    employee_id: string;
+    agent_id: string;
+    tool: string;
+    action: string;
+    policy_rule?: string | null;
+    decision: string;
+    executed: boolean;
+    reason: string;
+  }>;
+}
+
+export interface SettingsPayload {
+  personal: {
+    employee_id: string;
+    display_name: string;
+    email: string;
+    department: string;
+    job_title: string;
+    role: string;
+    theme: "dark-navy" | "high-contrast";
+    density: "comfortable" | "compact";
+    notifications_enabled: boolean;
+  };
+  agent: {
+    agent_id: string;
+    name: string;
+    status: string;
+    allowed_tools: string[];
+    description: string;
+    response_verbosity: "concise" | "detailed";
+    require_confirmation_hints: boolean;
+    active_provider: string;
+    external_llm_connected: boolean;
+    external_llm_label: string;
+  };
+  security: {
+    can_manage_security: boolean;
+    approval_threshold_usd: number;
+    max_automated_payment_usd: number;
+    fail_closed_enabled: boolean;
+    parameter_binding_algorithm: string;
+    registered_tools: Record<string, string[]>;
+    policies: Array<{
+      rule_id: string;
+      name: string;
+      effect: string;
+      description: string;
+    }>;
+    session_mode: string;
+  };
+  organization: {
+    organisation_id: string;
+    name: string;
+    primary_domain: string;
+    employee_count: number;
+    employees: Array<{
+      employee_id: string;
+      name: string;
+      email: string;
+      department: string;
+      job_title: string;
+      role: string;
+      is_reviewer: boolean;
+      active: boolean;
+    }>;
+    available_apps: string[];
+  };
+  integrations: Array<{
+    id: string;
+    name: string;
+    status: "connected" | "not_connected" | "demo_integration" | "unavailable";
+    detail: string;
+  }>;
 }
 
 export interface MailItem {

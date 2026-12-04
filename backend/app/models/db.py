@@ -296,6 +296,22 @@ CREATE TABLE IF NOT EXISTS audit_events (
     state_change TEXT,
     timestamp TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+    employee_id TEXT PRIMARY KEY,
+    theme TEXT NOT NULL DEFAULT 'dark-navy',
+    density TEXT NOT NULL DEFAULT 'comfortable',
+    notifications_enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_preferences (
+    agent_id TEXT PRIMARY KEY,
+    description TEXT NOT NULL DEFAULT 'Enterprise Work Agent operating strictly through the LATCH Security Gateway.',
+    response_verbosity TEXT NOT NULL DEFAULT 'concise',
+    require_confirmation_hints INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
 """
 
 

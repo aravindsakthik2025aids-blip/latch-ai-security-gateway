@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LatchAgentApp } from "./components/LatchAgentApp";
 import { SimulatedApps } from "./components/SimulatedApps";
 import { DesktopShell } from "./desktop/components/DesktopShell";
+import { SessionProvider } from "./shared/context/SessionContext";
 import { latchApi, setSessionCredentials } from "./services/api";
 import type {
   AgentRecord,
@@ -256,11 +257,15 @@ function ClassicWorkspace({ onReturnToDesktop }: { onReturnToDesktop: () => void
 export function App() {
   const [workspaceMode, setWorkspaceMode] = useState<"desktop" | "classic">("desktop");
 
-  if (workspaceMode === "classic") {
-    return <ClassicWorkspace onReturnToDesktop={() => setWorkspaceMode("desktop")} />;
-  }
-
-  return <DesktopShell onSwitchToClassic={() => setWorkspaceMode("classic")} />;
+  return (
+    <SessionProvider>
+      {workspaceMode === "classic" ? (
+        <ClassicWorkspace onReturnToDesktop={() => setWorkspaceMode("desktop")} />
+      ) : (
+        <DesktopShell onSwitchToClassic={() => setWorkspaceMode("classic")} />
+      )}
+    </SessionProvider>
+  );
 }
 
 export default App;

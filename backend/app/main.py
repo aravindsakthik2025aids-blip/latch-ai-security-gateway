@@ -10,20 +10,27 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.agent.orchestrator import run_agent_task
+from app.agent.orchestrator import ACTIVE_PROVIDER, run_agent_task
+from app.audit.service import record_audit_event
 from app.gateway.service import execute_through_gateway, resolve_approval_decision
 from app.models.db import get_connection, init_db, utc_now
+from app.policies.engine import REGISTERED_TOOLS
 from app.schemas.contracts import (
     AgentChatRequest,
+    AgentSettingsUpdate,
     ApprovalDecisionRequest,
     ApprovalTamperTestRequest,
     ComposeEmailRequest,
     CreateTaskRequest,
     GatewayExecuteRequest,
     GatewayExecuteResponse,
+    PersonalSettingsUpdate,
     PostChatMessageRequest,
+    SecurityInvestigateRequest,
+    SecuritySettingsUpdate,
     SessionSwitchRequest,
 )
+from app.security.analyst import ORG_WIDE_SECURITY_ROLES, investigate_security_query
 
 
 @asynccontextmanager
@@ -183,10 +190,17 @@ def agent_chat(payload: AgentChatRequest, ctx: dict[str, Any] = Depends(_resolve
 def list_agent_runs(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
     conn = get_connection()
     try:
-        rows = conn.execute(
-            "SELECT * FROM agent_runs WHERE organisation_id = ? ORDER BY created_at DESC LIMIT 30",
-            (ctx["organisation_id"],),
-        ).fetchall()
+        org_wide = bool(set(ctx["roles"]) & ORG_WIDE_SECURITY_ROLES)
+        if org_wide:
+            rows = conn.execute(
+                "SELECT * FROM agent_runs WHERE organisation_id = ? ORDER BY created_at DESC LIMIT 30",
+                (ctx["organisation_id"],),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM agent_runs WHERE organisation_id = ? AND employee_id = ? ORDER BY created_at DESC LIMIT 30",
+                (ctx["organisation_id"], ctx["employee_id"]),
+            ).fetchall()
         runs = []
         for r in rows:
             d = dict(r)
@@ -202,10 +216,17 @@ def list_agent_runs(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str
 def list_approvals(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
     conn = get_connection()
     try:
-        rows = conn.execute(
-            "SELECT * FROM approval_requests WHERE organisation_id = ? ORDER BY created_at DESC LIMIT 50",
-            (ctx["organisation_id"],),
-        ).fetchall()
+        org_wide = bool(set(ctx["roles"]) & ORG_WIDE_SECURITY_ROLES)
+        if org_wide:
+            rows = conn.execute(
+                "SELECT * FROM approval_requests WHERE organisation_id = ? ORDER BY created_at DESC LIMIT 50",
+                (ctx["organisation_id"],),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM approval_requests WHERE organisation_id = ? AND employee_id = ? ORDER BY created_at DESC LIMIT 50",
+                (ctx["organisation_id"], ctx["employee_id"]),
+            ).fetchall()
         items = []
         for r in rows:
             d = dict(r)
@@ -213,8 +234,13 @@ def list_approvals(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str,
             d["eligible_roles"] = json.loads(d.pop("eligible_roles_json"))
             d["executed"] = bool(d["executed"])
             d["execution_result"] = json.loads(d.pop("execution_result_json")) if d["execution_result_json"] else None
+            # Consistent field aliases for UI components
+            d["requester_employee_id"] = d.get("employee_id")
+            d["reviewer_employee_id"] = d.get("reviewer_id")
+            d["reviewer_comment"] = d.get("comment")
+            d.setdefault("policy_rule", "POL-011")
             items.append(d)
-        return {"approvals": items}
+        return {"approvals": items, "scope": "organisation" if org_wide else "self"}
     finally:
         conn.close()
 
@@ -281,8 +307,12 @@ def list_audit_events(
 ) -> dict[str, Any]:
     conn = get_connection()
     try:
+        org_wide = bool(set(ctx["roles"]) & ORG_WIDE_SECURITY_ROLES)
         sql = "SELECT * FROM audit_events WHERE organisation_id = ?"
         params: list[Any] = [ctx["organisation_id"]]
+        if not org_wide:
+            sql += " AND (employee_id = ? OR actor_id = ?)"
+            params.extend([ctx["employee_id"], ctx["employee_id"]])
         if decision:
             sql += " AND decision = ?"
             params.append(decision)
@@ -298,8 +328,9 @@ def list_audit_events(
             d = dict(r)
             d["arguments"] = json.loads(d.pop("arguments_json"))
             d["executed"] = bool(d["executed"])
+            d["approver_id"] = d.get("reviewer_id")
             events.append(d)
-        return {"total": len(events), "events": events}
+        return {"total": len(events), "events": events, "scope": "organisation" if org_wide else "self"}
     finally:
         conn.close()
 
@@ -308,16 +339,44 @@ def list_audit_events(
 def list_security_events(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
     conn = get_connection()
     try:
-        rows = conn.execute(
-            "SELECT * FROM security_events WHERE organisation_id = ? ORDER BY created_at DESC LIMIT 50",
-            (ctx["organisation_id"],),
-        ).fetchall()
+        org_wide = bool(set(ctx["roles"]) & ORG_WIDE_SECURITY_ROLES)
+        if org_wide:
+            rows = conn.execute(
+                "SELECT * FROM security_events WHERE organisation_id = ? ORDER BY created_at DESC LIMIT 50",
+                (ctx["organisation_id"],),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM security_events WHERE organisation_id = ? AND employee_id = ? ORDER BY created_at DESC LIMIT 50",
+                (ctx["organisation_id"], ctx["employee_id"]),
+            ).fetchall()
         items = []
         for r in rows:
             d = dict(r)
             d["signals"] = json.loads(d.pop("signals_json"))
+            d["event_id"] = d.get("security_event_id")
+            d["summary"] = d.get("reason")
             items.append(d)
-        return {"events": items}
+        return {"events": items, "scope": "organisation" if org_wide else "self"}
+    finally:
+        conn.close()
+
+
+@app.post("/api/v1/security/investigate")
+def security_investigate(
+    payload: SecurityInvestigateRequest,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    """Read-only Security Agent investigation endpoint (RBAC & tenant scoped)."""
+    conn = get_connection()
+    try:
+        return investigate_security_query(
+            conn,
+            organisation_id=ctx["organisation_id"],
+            employee_id=ctx["employee_id"],
+            roles=ctx["roles"],
+            question=payload.question,
+        )
     finally:
         conn.close()
 
@@ -342,22 +401,42 @@ def dashboard_summary(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[s
     conn = get_connection()
     try:
         org_id = ctx["organisation_id"]
-        allowed = conn.execute("SELECT COUNT(*) FROM audit_events WHERE organisation_id = ? AND decision = 'ALLOW' AND executed = 1", (org_id,)).fetchone()[0]
-        blocked = conn.execute("SELECT COUNT(*) FROM audit_events WHERE organisation_id = ? AND decision = 'BLOCK'", (org_id,)).fetchone()[0]
-        pending = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND status = 'PENDING'", (org_id,)).fetchone()[0]
-        approved = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND status = 'APPROVED'", (org_id,)).fetchone()[0]
-        rejected = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND status IN ('REJECTED', 'INVALIDATED')", (org_id,)).fetchone()[0]
+        emp_id = ctx["employee_id"]
+        org_wide = bool(set(ctx["roles"]) & ORG_WIDE_SECURITY_ROLES)
+        if org_wide:
+            allowed = conn.execute("SELECT COUNT(*) FROM audit_events WHERE organisation_id = ? AND decision = 'ALLOW' AND executed = 1", (org_id,)).fetchone()[0]
+            blocked = conn.execute("SELECT COUNT(*) FROM audit_events WHERE organisation_id = ? AND decision = 'BLOCK'", (org_id,)).fetchone()[0]
+            pending = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND status = 'PENDING'", (org_id,)).fetchone()[0]
+            approved = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND status = 'APPROVED'", (org_id,)).fetchone()[0]
+            rejected = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND status IN ('REJECTED', 'INVALIDATED')", (org_id,)).fetchone()[0]
+            sec_cnt = conn.execute("SELECT COUNT(*) FROM security_events WHERE organisation_id = ?", (org_id,)).fetchone()[0]
+            high_risk = conn.execute("SELECT COUNT(*) FROM security_events WHERE organisation_id = ? AND severity IN ('high', 'critical')", (org_id,)).fetchone()[0]
+            reasons = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT reason FROM audit_events WHERE organisation_id = ? AND decision = 'BLOCK' ORDER BY timestamp DESC LIMIT 5",
+                    (org_id,),
+                ).fetchall()
+            ]
+        else:
+            allowed = conn.execute("SELECT COUNT(*) FROM audit_events WHERE organisation_id = ? AND employee_id = ? AND decision = 'ALLOW' AND executed = 1", (org_id, emp_id)).fetchone()[0]
+            blocked = conn.execute("SELECT COUNT(*) FROM audit_events WHERE organisation_id = ? AND employee_id = ? AND decision = 'BLOCK'", (org_id, emp_id)).fetchone()[0]
+            pending = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND employee_id = ? AND status = 'PENDING'", (org_id, emp_id)).fetchone()[0]
+            approved = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND employee_id = ? AND status = 'APPROVED'", (org_id, emp_id)).fetchone()[0]
+            rejected = conn.execute("SELECT COUNT(*) FROM approval_requests WHERE organisation_id = ? AND employee_id = ? AND status IN ('REJECTED', 'INVALIDATED')", (org_id, emp_id)).fetchone()[0]
+            sec_cnt = conn.execute("SELECT COUNT(*) FROM security_events WHERE organisation_id = ? AND employee_id = ?", (org_id, emp_id)).fetchone()[0]
+            high_risk = conn.execute("SELECT COUNT(*) FROM security_events WHERE organisation_id = ? AND employee_id = ? AND severity IN ('high', 'critical')", (org_id, emp_id)).fetchone()[0]
+            reasons = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT reason FROM audit_events WHERE organisation_id = ? AND employee_id = ? AND decision = 'BLOCK' ORDER BY timestamp DESC LIMIT 5",
+                    (org_id, emp_id),
+                ).fetchall()
+            ]
         agents_cnt = conn.execute("SELECT COUNT(*) FROM agents WHERE organisation_id = ? AND status = 'active'", (org_id,)).fetchone()[0]
-        sec_cnt = conn.execute("SELECT COUNT(*) FROM security_events WHERE organisation_id = ?", (org_id,)).fetchone()[0]
-        reasons = [
-            r[0]
-            for r in conn.execute(
-                "SELECT reason FROM audit_events WHERE organisation_id = ? AND decision = 'BLOCK' ORDER BY timestamp DESC LIMIT 5",
-                (org_id,),
-            ).fetchall()
-        ]
         return {
             "organisation_id": org_id,
+            "scope": "organisation" if org_wide else "self",
             "total_requests": allowed + blocked + pending + approved + rejected,
             "allowed_count": allowed,
             "blocked_count": blocked,
@@ -366,6 +445,7 @@ def dashboard_summary(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[s
             "rejected_count": rejected,
             "active_agents_count": agents_cnt,
             "security_events_count": sec_cnt,
+            "high_risk_events_count": high_risk,
             "recent_blocked_reasons": reasons,
         }
     finally:
@@ -539,3 +619,262 @@ def app_workspace_extras(ctx: dict[str, Any] = Depends(_resolve_session)) -> dic
 def reset_demo_state() -> dict[str, str]:
     init_db(reset=True)
     return {"status": "reset_complete"}
+
+
+# --- SETTINGS (PERSISTED IN SQLITE & AUTHORIZED SERVER-SIDE) ---
+POLICY_CATALOG = [
+    {"rule_id": "POL-001", "name": "Tenant & Active Identity Verification", "effect": "BLOCK", "description": "Requires valid tenant, active employee, bound agent, and trusted task context (fail closed)."},
+    {"rule_id": "POL-002", "name": "Registered Tool & Argument Validation", "effect": "BLOCK", "description": "Blocks unregistered tools, unsupported actions, or missing mandatory arguments."},
+    {"rule_id": "POL-003", "name": "Role-Based Access Control (RBAC)", "effect": "BLOCK", "description": "Blocks unauthorised roles from restricted HR/payroll tables and classified Drive files."},
+    {"rule_id": "POL-004", "name": "Secret File Protection", "effect": "BLOCK", "description": "Strictly denies AI agent access to secret files such as api_keys.env."},
+    {"rule_id": "POL-005", "name": "Task Scope Enforcement", "effect": "BLOCK", "description": "Prevents read-only summarisation tasks from sending emails or initiating payments."},
+    {"rule_id": "POL-006", "name": "Outbound Domain Exfiltration Guard", "effect": "BLOCK", "description": "Blocks outbound emails to external domains outside the organisation primary domain."},
+    {"rule_id": "POL-007", "name": "Input & Amount Safety Bounds", "effect": "BLOCK", "description": "Blocks path traversal, SQL injection patterns, invalid amounts, and payments above $50,000."},
+    {"rule_id": "POL-008", "name": "Verified Recipient Guard", "effect": "BLOCK", "description": "Blocks unverified or offshore shell recipients."},
+    {"rule_id": "POL-011", "name": "Payment Human Approval Threshold", "effect": "REQUIRE_APPROVAL", "description": "Holds vendor payments above the organisation approval threshold pending Finance Manager or delegated approval."},
+    {"rule_id": "POL-012", "name": "Authorised Standard Execution", "effect": "ALLOW", "description": "Allows verified actions within role, tenant, and task scope."},
+]
+
+
+@app.get("/api/v1/settings")
+def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        org = conn.execute(
+            "SELECT * FROM organisations WHERE organisation_id = ?",
+            (ctx["organisation_id"],),
+        ).fetchone()
+        pref = conn.execute(
+            "SELECT * FROM user_preferences WHERE employee_id = ?",
+            (ctx["employee_id"],),
+        ).fetchone()
+        agent = conn.execute(
+            "SELECT * FROM agents WHERE organisation_id = ? AND employee_id = ? LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        ag_pref = (
+            conn.execute(
+                "SELECT * FROM agent_preferences WHERE agent_id = ?",
+                (agent["agent_id"],),
+            ).fetchone()
+            if agent
+            else None
+        )
+        emps = []
+        for r in conn.execute(
+            "SELECT employee_id, name, email, department, job_title, role, is_reviewer, active FROM employees WHERE organisation_id = ? ORDER BY employee_id",
+            (ctx["organisation_id"],),
+        ).fetchall():
+            d = dict(r)
+            d["is_reviewer"] = bool(d["is_reviewer"])
+            d["active"] = bool(d["active"])
+            emps.append(d)
+
+        can_manage_security = bool(set(ctx["roles"]) & {"security_admin", "org_admin"})
+
+        return {
+            "personal": {
+                "employee_id": ctx["employee_id"],
+                "display_name": ctx["name"],
+                "email": ctx["email"],
+                "department": ctx["department"],
+                "job_title": ctx["job_title"],
+                "role": ctx["role"],
+                "theme": pref["theme"] if pref else "dark-navy",
+                "density": pref["density"] if pref else "comfortable",
+                "notifications_enabled": bool(pref["notifications_enabled"]) if pref else True,
+            },
+            "agent": {
+                "agent_id": agent["agent_id"] if agent else "agent_001",
+                "name": agent["name"] if agent else "Work Agent",
+                "status": agent["status"] if agent else "active",
+                "allowed_tools": json.loads(agent["allowed_tools_json"]) if agent else [],
+                "description": ag_pref["description"] if ag_pref else "Enterprise Work Agent operating strictly through the LATCH Security Gateway.",
+                "response_verbosity": ag_pref["response_verbosity"] if ag_pref else "concise",
+                "require_confirmation_hints": bool(ag_pref["require_confirmation_hints"]) if ag_pref else True,
+                "active_provider": ACTIVE_PROVIDER.name,
+                "external_llm_connected": False,
+                "external_llm_label": "Gemini API (Not Connected — Deterministic Mock Active)",
+            },
+            "security": {
+                "can_manage_security": can_manage_security,
+                "approval_threshold_usd": float(org["approval_threshold_usd"]) if org else 500.0,
+                "max_automated_payment_usd": 50000.0,
+                "fail_closed_enabled": True,
+                "parameter_binding_algorithm": "SHA-256",
+                "registered_tools": {k: sorted(v) for k, v in REGISTERED_TOOLS.items()},
+                "policies": POLICY_CATALOG,
+                "session_mode": "Server-side simulated session tokens (X-Session-Token)",
+            },
+            "organization": {
+                "organisation_id": org["organisation_id"] if org else ctx["organisation_id"],
+                "name": org["name"] if org else ctx["organisation_name"],
+                "primary_domain": org["primary_domain"] if org else "northstar-meridian.test",
+                "employee_count": len(emps),
+                "employees": emps,
+                "available_apps": ["Work Agent", "LATCH Security", "Settings", "Gmail", "Drive", "Browser", "Company Database", "Payments"],
+            },
+            "integrations": [
+                {"id": "latch-gateway", "name": "LATCH Security Gateway", "status": "connected", "detail": "Deterministic fail-closed policy enforcement active on all protected tools."},
+                {"id": "sqlite-audit", "name": "SQLite Audit & Approval Store", "status": "connected", "detail": "Append-only audit_events, security_events, and SHA-256 approval_requests."},
+                {"id": "simulated-tools", "name": "Simulated Enterprise Tools (Mail, Drive, Finance, DB)", "status": "demo_integration", "detail": "Local stateful sandbox gated by GatewayExecutionToken."},
+                {"id": "gemini-llm", "name": "Google Gemini Function-Calling API", "status": "not_connected", "detail": "Not configured; DeterministicMockProvider active as safe fallback."},
+                {"id": "external-siem", "name": "External SIEM / Webhook Export", "status": "unavailable", "detail": "Not implemented in this local hackathon environment."},
+            ],
+        }
+    finally:
+        conn.close()
+
+
+@app.patch("/api/v1/settings/personal")
+def update_personal_settings(
+    payload: PersonalSettingsUpdate,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        now = utc_now()
+        if payload.display_name is not None:
+            conn.execute(
+                "UPDATE employees SET name = ? WHERE employee_id = ? AND organisation_id = ?",
+                (payload.display_name.strip(), ctx["employee_id"], ctx["organisation_id"]),
+            )
+        existing = conn.execute(
+            "SELECT * FROM user_preferences WHERE employee_id = ?",
+            (ctx["employee_id"],),
+        ).fetchone()
+        theme = payload.theme if payload.theme is not None else (existing["theme"] if existing else "dark-navy")
+        density = payload.density if payload.density is not None else (existing["density"] if existing else "comfortable")
+        notif = (
+            1 if payload.notifications_enabled else 0
+            if payload.notifications_enabled is not None
+            else (existing["notifications_enabled"] if existing else 1)
+        )
+        conn.execute(
+            """
+            INSERT INTO user_preferences (employee_id, theme, density, notifications_enabled, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(employee_id) DO UPDATE SET
+                theme = excluded.theme,
+                density = excluded.density,
+                notifications_enabled = excluded.notifications_enabled,
+                updated_at = excluded.updated_at
+            """,
+            (ctx["employee_id"], theme, density, notif, now),
+        )
+        conn.commit()
+        return {
+            "saved": True,
+            "personal": {
+                "display_name": payload.display_name.strip() if payload.display_name else ctx["name"],
+                "theme": theme,
+                "density": density,
+                "notifications_enabled": bool(notif),
+            },
+        }
+    finally:
+        conn.close()
+
+
+@app.patch("/api/v1/settings/agent")
+def update_agent_settings(
+    payload: AgentSettingsUpdate,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        agent = conn.execute(
+            "SELECT * FROM agents WHERE organisation_id = ? AND employee_id = ? LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        if not agent:
+            raise HTTPException(status_code=404, detail="No Work Agent bound to current employee")
+        now = utc_now()
+        if payload.name is not None:
+            conn.execute(
+                "UPDATE agents SET name = ? WHERE agent_id = ?",
+                (payload.name.strip(), agent["agent_id"]),
+            )
+        existing = conn.execute(
+            "SELECT * FROM agent_preferences WHERE agent_id = ?",
+            (agent["agent_id"],),
+        ).fetchone()
+        desc = payload.description.strip() if payload.description is not None else (
+            existing["description"] if existing else "Enterprise Work Agent operating strictly through the LATCH Security Gateway."
+        )
+        verb = payload.response_verbosity if payload.response_verbosity is not None else (
+            existing["response_verbosity"] if existing else "concise"
+        )
+        hints = (
+            1 if payload.require_confirmation_hints else 0
+            if payload.require_confirmation_hints is not None
+            else (existing["require_confirmation_hints"] if existing else 1)
+        )
+        conn.execute(
+            """
+            INSERT INTO agent_preferences (agent_id, description, response_verbosity, require_confirmation_hints, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(agent_id) DO UPDATE SET
+                description = excluded.description,
+                response_verbosity = excluded.response_verbosity,
+                require_confirmation_hints = excluded.require_confirmation_hints,
+                updated_at = excluded.updated_at
+            """,
+            (agent["agent_id"], desc, verb, hints, now),
+        )
+        conn.commit()
+        return {
+            "saved": True,
+            "agent_id": agent["agent_id"],
+            "name": payload.name.strip() if payload.name else agent["name"],
+            "description": desc,
+            "response_verbosity": verb,
+            "require_confirmation_hints": bool(hints),
+        }
+    finally:
+        conn.close()
+
+
+@app.patch("/api/v1/settings/security")
+def update_security_settings(
+    payload: SecuritySettingsUpdate,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    if not (set(ctx["roles"]) & {"security_admin", "org_admin"}):
+        raise HTTPException(
+            status_code=403,
+            detail="Only Security Admin or Organisation Admin may modify organisation security settings",
+        )
+    conn = get_connection()
+    try:
+        conn.execute(
+            "UPDATE organisations SET approval_threshold_usd = ? WHERE organisation_id = ?",
+            (float(payload.approval_threshold_usd), ctx["organisation_id"]),
+        )
+        record_audit_event(
+            conn,
+            organisation_id=ctx["organisation_id"],
+            request_id=f"cfg_{uuid.uuid4().hex[:8]}",
+            run_id=None,
+            agent_id="system_admin",
+            employee_id=ctx["employee_id"],
+            actor_id=ctx["employee_id"],
+            task_id="security_settings_update",
+            task_objective="Update organisation payment approval threshold",
+            stage="SETTINGS_UPDATED",
+            tool="settings",
+            action="update_approval_threshold",
+            arguments={"approval_threshold_usd": float(payload.approval_threshold_usd)},
+            policy_rule="POL-011",
+            decision="INFO",
+            reason=f"Administrator updated payment approval threshold to ${payload.approval_threshold_usd:,.2f} USD",
+            executed=True,
+            state_change=f"organisations.approval_threshold_usd={payload.approval_threshold_usd}",
+        )
+        conn.commit()
+        return {
+            "saved": True,
+            "approval_threshold_usd": float(payload.approval_threshold_usd),
+        }
+    finally:
+        conn.close()

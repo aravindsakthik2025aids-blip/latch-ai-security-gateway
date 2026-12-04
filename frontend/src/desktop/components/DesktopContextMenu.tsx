@@ -27,9 +27,17 @@ export function DesktopContextMenu({ onSwitchToClassic }: DesktopContextMenuProp
         type="button"
         role="menuitem"
         className="context-menu-item"
-        onClick={() => openApp("security-center")}
+        onClick={() => openApp("work-agent")}
       >
-        Open Security Center
+        Open Work Agent
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="context-menu-item"
+        onClick={() => openApp("latch-security")}
+      >
+        Open LATCH Security
       </button>
       <button
         type="button"

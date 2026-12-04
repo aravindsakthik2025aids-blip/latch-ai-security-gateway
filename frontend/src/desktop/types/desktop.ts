@@ -1,13 +1,14 @@
 import type { ComponentType } from "react";
 
 export type DesktopAppId =
+  | "work-agent"
+  | "latch-security"
+  | "settings"
   | "gmail"
   | "drive"
   | "browser"
   | "database"
-  | "payments"
-  | "security-center"
-  | "settings";
+  | "payments";
 
 export interface WindowSize {
   width: number;
@@ -31,7 +32,7 @@ export interface AppManifest {
   name: string;
   shortName: string;
   description: string;
-  category: "Communication" | "Storage" | "Web" | "Data" | "Finance" | "Security" | "System";
+  category: "Assistant" | "Communication" | "Storage" | "Web" | "Data" | "Finance" | "Security" | "System";
   accentColor: string;
   icon: ComponentType<AppIconProps>;
   component: ComponentType<{ windowId: string }>;

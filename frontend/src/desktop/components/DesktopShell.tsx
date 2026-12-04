@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useWindowManager, WindowManagerProvider } from "../context/WindowManagerContext";
 import { DESKTOP_LAYOUT, DESKTOP_Z_INDEX } from "../types/desktop";
 import { AppLauncher } from "./AppLauncher";
@@ -15,6 +15,17 @@ interface DesktopShellProps {
 function DesktopSurface({ onSwitchToClassic }: DesktopShellProps) {
   const { windows, closeLauncher, openContextMenu, closeContextMenu } = useWindowManager();
   const [clearSelectionSignal, setClearSelectionSignal] = useState(0);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        closeLauncher();
+        closeContextMenu();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [closeLauncher, closeContextMenu]);
 
   return (
     <div

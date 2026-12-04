@@ -29,6 +29,21 @@
   padding: 0;
 }
 
+:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+:root[data-theme="high-contrast"] {
+  --bg-canvas: #050811;
+  --bg-surface: #0c1220;
+  --bg-elevated: #141d31;
+  --border-subtle: #334155;
+  --border-strong: #475569;
+  --text-primary: #ffffff;
+  --text-secondary: #cbd5e1;
+}
+
 body {
   background: var(--bg-canvas);
   color: var(--text-primary);
