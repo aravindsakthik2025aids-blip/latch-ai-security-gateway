@@ -159,5 +159,34 @@ class PostChatMessageRequest(BaseModel):
 
 class ComposeEmailRequest(BaseModel):
     to: str = Field(..., min_length=1)
-    subject: str = Field(..., min_length=1)
-    body: str = Field(..., min_length=1)
+    subject: str = Field(..., min_length=1, max_length=255)
+    body: str = Field(default="", max_length=10000)
+    cc: list[str] = Field(default_factory=list)
+    email_id: str | None = None
+    in_reply_to_email_id: str | None = None
+    message_kind: Literal["compose", "reply", "forward"] = "compose"
+
+
+class DraftEmailRequest(BaseModel):
+    email_id: str | None = None
+    to: str = ""
+    cc: list[str] = Field(default_factory=list)
+    subject: str = Field(default="", max_length=255)
+    body: str = Field(default="", max_length=10000)
+    in_reply_to_email_id: str | None = None
+    message_kind: Literal["compose", "reply", "forward"] = "compose"
+
+
+class MailActionRequest(BaseModel):
+    action: Literal[
+        "mark_read",
+        "mark_unread",
+        "star_email",
+        "unstar_email",
+        "archive_email",
+        "restore_email",
+        "trash_email",
+        "spam_email",
+        "unspam_email",
+        "delete_email",
+    ]

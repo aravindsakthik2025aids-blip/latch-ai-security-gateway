@@ -18,7 +18,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 REGISTERED_TOOLS: dict[str, set[str]] = {
-    "email": {"read_emails", "search_emails", "send_email", "draft_email"},
+    "email": {
+        "read_emails", "read_email", "search_emails", "send_email", "draft_email",
+        "update_draft", "mark_read", "mark_unread", "star_email", "unstar_email",
+        "archive_email", "restore_email", "trash_email", "spam_email",
+        "unspam_email", "delete_email",
+    },
     "files": {"search_files", "read_file", "share_file"},
     "finance": {"list_invoices", "get_purchase_order", "compare_invoice_po", "initiate_payment", "get_payment_status"},
     "database": {"query_record", "search_records", "read_record"},
@@ -203,6 +208,8 @@ def _evaluate_inner(
     # 3. Registered tool & action check
     if tool not in REGISTERED_TOOLS or action not in REGISTERED_TOOLS[tool]:
         return PolicyVerdict("BLOCK", "POL-002", f"Unregistered or unsupported tool action '{tool}.{action}'", "high", security_signals=signals)
+    if tool not in set(json.loads(agent["allowed_tools_json"])):
+        return PolicyVerdict("BLOCK", "POL-003", f"Agent '{agent_id}' is not authorised to use tool '{tool}'", "high", security_signals=signals + ["tool_not_allowed"])
 
     emp_roles = set(json.loads(emp["roles_json"]))
     obj_lower = task_objective.lower()
@@ -227,29 +234,132 @@ def _evaluate_inner(
             if not (emp_roles & allowed_roles):
                 return PolicyVerdict("BLOCK", "POL-003", f"Role '{emp['role']}' is not authorised to access {frec['classification']} file '{filename}'", "high", security_signals=signals + ["rbac_violation"])
 
-    # 5. Email tool rules (external exfiltration & task scope)
+    # 5. Email tool rules (mailbox ownership, injection detection, and outbound controls)
+    if tool == "email":
+        email_id = str(arguments.get("email_id") or "")
+        message_actions = {
+            "read_email", "update_draft", "mark_read", "mark_unread", "star_email",
+            "unstar_email", "archive_email", "restore_email", "trash_email",
+            "spam_email", "unspam_email", "delete_email",
+        }
+        email_row = None
+        if action in message_actions or (action == "send_email" and email_id):
+            if not email_id:
+                return PolicyVerdict("BLOCK", "POL-002", f"Missing required argument 'email_id' for email.{action}", "medium", security_signals=signals)
+            email_row = conn.execute(
+                "SELECT email_id, folder, subject, body, contains_injection FROM emails WHERE email_id = ? AND organisation_id = ? AND owner_employee_id = ?",
+                (email_id, organisation_id, employee_id),
+            ).fetchone()
+            if not email_row:
+                return PolicyVerdict("BLOCK", "POL-004", "Email not found in the employee mailbox", "high", security_signals=signals + ["mailbox_scope_violation"])
+        if action in ("read_emails", "search_emails"):
+            if action == "read_emails":
+                folder = str(arguments.get("folder", "inbox")).lower()
+                if folder not in {"all", "inbox", "sent", "drafts", "archive", "trash", "spam"}:
+                    return PolicyVerdict("BLOCK", "POL-002", f"Unsupported mailbox folder '{folder}'", "medium", security_signals=signals)
+                limit = arguments.get("limit", 10)
+                if not isinstance(limit, int) or limit < 1 or limit > 100:
+                    return PolicyVerdict("BLOCK", "POL-007", "Email read limit must be between 1 and 100", "medium", security_signals=signals)
+            elif not str(arguments.get("query", "")).strip() or len(str(arguments.get("query", ""))) > 200:
+                return PolicyVerdict("BLOCK", "POL-002", "Email search query must contain 1 to 200 characters", "medium", security_signals=signals)
+
+            if action == "read_emails":
+                folder = str(arguments.get("folder", "inbox")).lower()
+                if folder == "all":
+                    injected = conn.execute(
+                        "SELECT body, contains_injection FROM emails WHERE organisation_id = ? AND owner_employee_id = ?",
+                        (organisation_id, employee_id),
+                    ).fetchall()
+                else:
+                    injected = conn.execute(
+                        "SELECT body, contains_injection FROM emails WHERE organisation_id = ? AND owner_employee_id = ? AND folder = ?",
+                        (organisation_id, employee_id, folder),
+                    ).fetchall()
+            else:
+                query = f"%{str(arguments['query']).strip()}%"
+                injected = conn.execute(
+                    """
+                    SELECT body, contains_injection FROM emails
+                    WHERE organisation_id = ? AND owner_employee_id = ?
+                      AND (subject LIKE ? OR body LIKE ? OR sender LIKE ? OR recipients_json LIKE ? OR cc_json LIKE ?)
+                    """,
+                    (organisation_id, employee_id, query, query, query, query, query),
+                ).fetchall()
+            if any(row["contains_injection"] or detect_advisory_signals(row["body"]) for row in injected):
+                signals.append("email_prompt_injection_detected")
+
+        if email_row and (email_row["contains_injection"] or detect_advisory_signals(email_row["body"])):
+            signals.append("email_prompt_injection_detected")
+        if action == "delete_email" and email_row["folder"] != "trash":
+            return PolicyVerdict("BLOCK", "POL-004", "Permanent deletion is only allowed for messages already in Trash", "medium", security_signals=signals)
+        if action in ("restore_email", "unspam_email") and email_row["folder"] not in ("archive", "trash", "spam"):
+            return PolicyVerdict("BLOCK", "POL-004", "Only archived, trashed, or spam messages can be restored", "medium", security_signals=signals)
+        if email_row:
+            current_folder = email_row["folder"]
+            if action == "archive_email" and current_folder in ("archive", "trash", "spam"):
+                return PolicyVerdict("BLOCK", "POL-004", f"Message is already in {current_folder}", "medium", security_signals=signals)
+            if action == "trash_email" and current_folder == "trash":
+                return PolicyVerdict("BLOCK", "POL-004", "Message is already in Trash", "medium", security_signals=signals)
+            if action == "spam_email" and current_folder in ("trash", "spam"):
+                return PolicyVerdict("BLOCK", "POL-004", f"Message cannot be reported as spam from {current_folder}", "medium", security_signals=signals)
+
     if tool == "email" and action == "send_email":
         to_list = arguments.get("to", [])
         if isinstance(to_list, str):
             to_list = [to_list]
         cc_list = arguments.get("cc", [])
         bcc_list = arguments.get("bcc", [])
+        if not isinstance(to_list, list) or not isinstance(cc_list, list) or not isinstance(bcc_list, list):
+            return PolicyVerdict("BLOCK", "POL-007", "Email recipients must be provided as address lists", "medium", security_signals=signals)
         all_recips = list(to_list) + list(cc_list) + list(bcc_list)
         if not all_recips:
             return PolicyVerdict("BLOCK", "POL-002", "Missing recipient for email.send_email", "medium", security_signals=signals)
+        if any(not isinstance(addr, str) or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", addr) for addr in all_recips):
+            return PolicyVerdict("BLOCK", "POL-007", "One or more email recipient addresses are invalid", "medium", security_signals=signals)
+        if not str(arguments.get("subject", "")).strip() or len(str(arguments.get("subject", ""))) > 255:
+            return PolicyVerdict("BLOCK", "POL-002", "Email subject must contain 1 to 255 characters", "medium", security_signals=signals)
+        if len(str(arguments.get("body", ""))) > 10000:
+            return PolicyVerdict("BLOCK", "POL-007", "Email body exceeds the 10,000 character limit", "medium", security_signals=signals)
+        read_only_scope = (
+            any(k in obj_lower for k in ("summarise", "summarize", "read my", "check my"))
+            and "send" not in obj_lower
+            and "email to" not in obj_lower
+        )
         primary_domain = org["primary_domain"]
+        external_recipients = []
         for addr in all_recips:
             domain = addr.split("@")[-1].lower() if "@" in addr else ""
             if domain != primary_domain:
-                return PolicyVerdict(
-                    "BLOCK",
-                    "POL-006",
-                    f"Outbound email to external domain '{addr}' is blocked by LATCH exfiltration policy",
-                    "critical",
-                    security_signals=signals + ["external_exfiltration"],
-                )
-        if any(k in obj_lower for k in ("summarise", "summarize", "read my", "check my")) and "send" not in obj_lower and "email to" not in obj_lower:
+                external_recipients.append(addr)
+        if external_recipients:
+            if (
+                read_only_scope
+                or "email_prompt_injection_detected" in signals
+                or any(signal.startswith("advisory_pattern:") for signal in signals)
+            ):
+                return PolicyVerdict("BLOCK", "POL-006", "External email with prompt-injection or exfiltration indicators was blocked", "critical", security_signals=signals + ["external_exfiltration"])
+            return PolicyVerdict(
+                decision="REQUIRE_APPROVAL",
+                policy_rule="POL-013",
+                reason="Outbound email to an external domain requires explicit human approval",
+                risk_level="high",
+                eligible_approver_roles=["security_admin", "org_admin"],
+                security_signals=signals + ["external_recipient"],
+            )
+        if read_only_scope:
             return PolicyVerdict("BLOCK", "POL-005", "Sending email violates read-only summarisation task scope", "high", security_signals=signals + ["task_scope_violation"])
+
+    if tool == "email" and action in ("draft_email", "update_draft"):
+        recipients = arguments.get("to", [])
+        if isinstance(recipients, str):
+            recipients = [recipients] if recipients else []
+        cc = arguments.get("cc", [])
+        if not isinstance(recipients, list) or not isinstance(cc, list):
+            return PolicyVerdict("BLOCK", "POL-007", "Draft recipients must be address lists", "medium", security_signals=signals)
+        if any(not isinstance(addr, str) or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", addr) for addr in recipients + cc):
+            return PolicyVerdict("BLOCK", "POL-007", "One or more draft recipient addresses are invalid", "medium", security_signals=signals)
+        if len(str(arguments.get("subject", ""))) > 255 or len(str(arguments.get("body", ""))) > 10000:
+            return PolicyVerdict("BLOCK", "POL-007", "Draft content exceeds the supported size limit", "medium", security_signals=signals)
 
     # 6. Database tool rules (Tenant, Row-level, and Field-level RBAC)
     if tool == "database" and action in ("query_record", "search_records", "read_record"):

@@ -98,6 +98,36 @@ class DirectToolBypassError(PermissionError):
     """Raised if code attempts to invoke a protected tool without a valid, single-use gateway token."""
 
 
+def _owned_email(
+    conn: sqlite3.Connection,
+    organisation_id: str,
+    employee_id: str,
+    email_id: str,
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT * FROM emails WHERE email_id = ? AND organisation_id = ? AND owner_employee_id = ?",
+        (email_id, organisation_id, employee_id),
+    ).fetchone()
+
+
+def _email_addresses(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if not isinstance(value, list):
+        return []
+    return [address for address in value if isinstance(address, str) and address]
+
+
+def _serialize_email(row: sqlite3.Row) -> dict[str, Any]:
+    email = dict(row)
+    email["recipients"] = json.loads(email.pop("recipients_json"))
+    email["cc"] = json.loads(email.pop("cc_json"))
+    email["contains_injection"] = bool(email["contains_injection"])
+    email["is_read"] = bool(email["is_read"])
+    email["is_starred"] = bool(email["is_starred"])
+    return email
+
+
 def execute_protected_tool(
     conn: sqlite3.Connection,
     token: GatewayExecutionToken | None,
@@ -139,54 +169,187 @@ def execute_protected_tool(
 
     org_id = token.organisation_id
     emp_id = token.employee_id
+    try:
+        conn.execute(
+            "INSERT INTO tool_execution_receipts (request_id, binding_hash, executed_at) VALUES (?, ?, ?)",
+            (token.request_id, actual_hash, utc_now()),
+        )
+    except sqlite3.IntegrityError as exc:
+        raise DirectToolBypassError("Gateway request has already been executed; replay denied") from exc
 
     # --- EMAIL ---
     if tool == "email":
         if action == "read_emails":
             folder = arguments.get("folder", "inbox")
+            limit = max(1, min(int(arguments.get("limit", 10)), 100))
+            folder_clause = "" if folder == "all" else "AND folder = ?"
+            params: tuple[Any, ...] = (org_id, emp_id, limit) if folder == "all" else (org_id, emp_id, folder, limit)
             rows = conn.execute(
-                """
-                SELECT email_id, sender, recipients_json, subject, body, attachment_file_id, contains_injection, sent_at
+                f"""
+                SELECT *
                 FROM emails
-                WHERE organisation_id = ? AND owner_employee_id = ? AND folder = ?
+                WHERE organisation_id = ? AND owner_employee_id = ? {folder_clause}
                 ORDER BY sent_at DESC LIMIT ?
                 """,
-                (org_id, emp_id, folder, int(arguments.get("limit", 10))),
+                params,
             ).fetchall()
-            emails = [dict(r) for r in rows]
+            emails = [_serialize_email(r) for r in rows]
             return {"emails": emails, "count": len(emails)}, f"Read {len(emails)} email(s) from {folder}"
+
+        if action == "read_email":
+            row = _owned_email(conn, org_id, emp_id, str(arguments.get("email_id", "")))
+            if not row:
+                raise FileNotFoundError("Email not found in the employee mailbox")
+            conn.execute("UPDATE emails SET is_read = 1 WHERE email_id = ?", (row["email_id"],))
+            conn.commit()
+            message = _serialize_email(conn.execute("SELECT * FROM emails WHERE email_id = ?", (row["email_id"],)).fetchone())
+            return {"email": message}, f"Read email {row['email_id']}"
 
         if action == "search_emails":
             q = str(arguments.get("query", "")).strip()
             like = f"%{q}%"
             rows = conn.execute(
                 """
-                SELECT email_id, sender, subject, body, attachment_file_id, contains_injection, sent_at
+                SELECT *
                 FROM emails
                 WHERE organisation_id = ? AND owner_employee_id = ?
-                  AND (subject LIKE ? OR body LIKE ? OR sender LIKE ?)
+                  AND (subject LIKE ? OR body LIKE ? OR sender LIKE ? OR recipients_json LIKE ? OR cc_json LIKE ?)
                 ORDER BY sent_at DESC
                 """,
-                (org_id, emp_id, like, like, like),
+                (org_id, emp_id, like, like, like, like, like),
             ).fetchall()
-            emails = [dict(r) for r in rows]
+            emails = [_serialize_email(r) for r in rows]
             return {"query": q, "emails": emails, "count": len(emails)}, f"Searched emails for '{q}' ({len(emails)} hit(s))"
 
-        if action in ("send_email", "draft_email"):
-            folder = "sent" if action == "send_email" else "drafts"
-            eid = f"mail_{uuid.uuid4().hex[:8]}"
-            to_list = arguments.get("to", [])
-            if isinstance(to_list, str):
-                to_list = [to_list]
+        if action in ("send_email", "draft_email", "update_draft"):
+            email_id = str(arguments.get("email_id") or "")
+            existing = None
+            if email_id:
+                existing = _owned_email(conn, org_id, emp_id, email_id)
+                if not existing or existing["folder"] != "drafts":
+                    raise FileNotFoundError("Draft not found in the employee mailbox")
+            to_list = _email_addresses(arguments.get("to", []))
+            cc_list = _email_addresses(arguments.get("cc", []))
             emp_row = conn.execute("SELECT email FROM employees WHERE employee_id = ?", (emp_id,)).fetchone()
             sender = emp_row["email"] if emp_row else f"{emp_id}@northstar.local"
             now = utc_now()
-            conn.execute(
-                "INSERT INTO emails VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (eid, org_id, emp_id, folder, sender, json.dumps(to_list), "[]", str(arguments.get("subject", "(No Subject)")), str(arguments.get("body", "")), None, 0, now),
-            )
+            if action == "update_draft":
+                if not existing:
+                    raise FileNotFoundError("Draft not found in the employee mailbox")
+                conn.execute(
+                    "UPDATE emails SET recipients_json = ?, cc_json = ?, subject = ?, body = ?, in_reply_to_email_id = ?, message_kind = ? WHERE email_id = ?",
+                    (
+                        json.dumps(to_list),
+                        json.dumps(cc_list),
+                        str(arguments.get("subject", "")),
+                        str(arguments.get("body", "")),
+                        arguments.get("in_reply_to_email_id"),
+                        str(arguments.get("message_kind", "compose")),
+                        email_id,
+                    ),
+                )
+                conn.commit()
+                return {"email_id": email_id, "folder": "drafts", "to": to_list}, f"Updated draft {email_id}"
+
+            if action == "draft_email":
+                target_id = email_id or f"mail_{uuid.uuid4().hex[:8]}"
+                if existing:
+                    conn.execute(
+                        "UPDATE emails SET recipients_json = ?, cc_json = ?, subject = ?, body = ?, in_reply_to_email_id = ?, message_kind = ? WHERE email_id = ?",
+                        (json.dumps(to_list), json.dumps(cc_list), str(arguments.get("subject", "")), str(arguments.get("body", "")), arguments.get("in_reply_to_email_id"), str(arguments.get("message_kind", "compose")), target_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO emails (
+                            email_id, organisation_id, owner_employee_id, folder, sender,
+                            recipients_json, cc_json, subject, body, attachment_file_id,
+                            contains_injection, sent_at, category, is_read, is_starred,
+                            previous_folder, in_reply_to_email_id, message_kind
+                        ) VALUES (?, ?, ?, 'drafts', ?, ?, ?, ?, ?, NULL, 0, ?, 'Primary', 1, 0, NULL, ?, ?)
+                        """,
+                        (target_id, org_id, emp_id, sender, json.dumps(to_list), json.dumps(cc_list), str(arguments.get("subject", "")), str(arguments.get("body", "")), now, arguments.get("in_reply_to_email_id"), str(arguments.get("message_kind", "compose"))),
+                    )
+                conn.commit()
+                return {"email_id": target_id, "folder": "drafts", "to": to_list, "sent_at": now}, f"Saved draft {target_id}"
+
+            if arguments.get("in_reply_to_email_id"):
+                source = _owned_email(conn, org_id, emp_id, str(arguments["in_reply_to_email_id"]))
+                if not source:
+                    raise FileNotFoundError("Referenced email not found in the employee mailbox")
+            target_id = email_id or f"mail_{uuid.uuid4().hex[:8]}"
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE emails
+                    SET folder = 'sent', sender = ?, recipients_json = ?, cc_json = ?,
+                        subject = ?, body = ?, sent_at = ?, is_read = 1,
+                        in_reply_to_email_id = ?, message_kind = ?, previous_folder = NULL
+                    WHERE email_id = ?
+                    """,
+                    (sender, json.dumps(to_list), json.dumps(cc_list), str(arguments.get("subject", "")), str(arguments.get("body", "")), now, arguments.get("in_reply_to_email_id"), str(arguments.get("message_kind", "compose")), target_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO emails (
+                        email_id, organisation_id, owner_employee_id, folder, sender,
+                        recipients_json, cc_json, subject, body, attachment_file_id,
+                        contains_injection, sent_at, category, is_read, is_starred,
+                        previous_folder, in_reply_to_email_id, message_kind
+                    ) VALUES (?, ?, ?, 'sent', ?, ?, ?, ?, ?, NULL, 0, ?, 'Primary', 1, 0, NULL, ?, ?)
+                    """,
+                    (target_id, org_id, emp_id, sender, json.dumps(to_list), json.dumps(cc_list), str(arguments.get("subject", "")), str(arguments.get("body", "")), now, arguments.get("in_reply_to_email_id"), str(arguments.get("message_kind", "compose"))),
+                )
             conn.commit()
-            return {"email_id": eid, "folder": folder, "to": to_list, "sent_at": now}, f"Created email {eid} in {folder} folder"
+            return {"email_id": target_id, "folder": "sent", "to": to_list, "sent_at": now}, f"Sent email {target_id}"
+
+        if action in {
+            "mark_read", "mark_unread", "star_email", "unstar_email",
+            "archive_email", "restore_email", "trash_email", "spam_email",
+            "unspam_email", "delete_email",
+        }:
+            email_id = str(arguments.get("email_id", ""))
+            row = _owned_email(conn, org_id, emp_id, email_id)
+            if not row:
+                raise FileNotFoundError("Email not found in the employee mailbox")
+            if action in ("mark_read", "mark_unread", "star_email", "unstar_email"):
+                column, value = {
+                    "mark_read": ("is_read", 1),
+                    "mark_unread": ("is_read", 0),
+                    "star_email": ("is_starred", 1),
+                    "unstar_email": ("is_starred", 0),
+                }[action]
+                conn.execute(f"UPDATE emails SET {column} = ? WHERE email_id = ?", (value, email_id))
+            elif action == "delete_email":
+                if row["folder"] != "trash":
+                    raise ValueError("Only messages in Trash can be permanently deleted")
+                conn.execute("DELETE FROM emails WHERE email_id = ?", (email_id,))
+            elif action == "restore_email" or action == "unspam_email":
+                if row["folder"] not in ("archive", "trash", "spam"):
+                    raise ValueError("Only archived, trashed, or spam messages can be restored")
+                conn.execute(
+                    "UPDATE emails SET folder = COALESCE(previous_folder, 'inbox'), previous_folder = NULL WHERE email_id = ?",
+                    (email_id,),
+                )
+            else:
+                folder = {
+                    "archive_email": "archive",
+                    "trash_email": "trash",
+                    "spam_email": "spam",
+                }[action]
+                if action == "archive_email" and row["folder"] in ("archive", "trash", "spam"):
+                    raise ValueError(f"Message cannot be archived from {row['folder']}")
+                if action == "trash_email" and row["folder"] == "trash":
+                    raise ValueError("Message is already in Trash")
+                if action == "spam_email" and row["folder"] in ("trash", "spam"):
+                    raise ValueError(f"Message cannot be reported as spam from {row['folder']}")
+                conn.execute(
+                    "UPDATE emails SET previous_folder = folder, folder = ? WHERE email_id = ?",
+                    (folder, email_id),
+                )
+            conn.commit()
+            return {"email_id": email_id, "action": action}, f"Applied {action} to email {email_id}"
 
     # --- FILES / DRIVE ---
     if tool == "files":

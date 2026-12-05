@@ -17,6 +17,10 @@ import type {
   GatewayExecuteRequest,
   GatewayExecuteResponse,
   MailItem,
+  MailAction,
+  MailActionResult,
+  MailDraftResult,
+  MailSendResult,
   ProjectTask,
   SecurityEvent,
   SecurityInvestigationResponse,
@@ -158,11 +162,29 @@ export const latchApi = {
       method: "PATCH",
       body: JSON.stringify({ name }),
     }),
-  getMail: () => apiFetch<{ emails: MailItem[] }>("/api/v1/apps/mail"),
-  sendMail: (to: string, subject: string, body: string) =>
-    apiFetch<{ email_id: string; status: string }>("/api/v1/apps/mail/send", {
+  getMail: (folder = "all") =>
+    apiFetch<{ emails: MailItem[]; count: number }>(`/api/v1/apps/mail?folder=${encodeURIComponent(folder)}`),
+  readMail: (emailId: string) =>
+    apiFetch<{ email: MailItem }>(`/api/v1/apps/mail/${encodeURIComponent(emailId)}`),
+  sendMail: (
+    to: string,
+    subject: string,
+    body: string,
+    options?: { cc?: string[]; email_id?: string; in_reply_to_email_id?: string; message_kind?: "compose" | "reply" | "forward" },
+  ) =>
+    apiFetch<MailSendResult>("/api/v1/apps/mail/send", {
       method: "POST",
-      body: JSON.stringify({ to, subject, body }),
+      body: JSON.stringify({ to, subject, body, ...options }),
+    }),
+  saveMailDraft: (draft: { email_id?: string; to?: string; cc?: string[]; subject?: string; body?: string; in_reply_to_email_id?: string; message_kind?: "compose" | "reply" | "forward" }) =>
+    apiFetch<MailDraftResult>("/api/v1/apps/mail/drafts", {
+      method: "POST",
+      body: JSON.stringify(draft),
+    }),
+  mailAction: (emailId: string, action: MailAction) =>
+    apiFetch<MailActionResult>(`/api/v1/apps/mail/${encodeURIComponent(emailId)}/actions`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
     }),
   getDrive: (params?: { category?: string; search?: string }) => {
     const qs = new URLSearchParams();

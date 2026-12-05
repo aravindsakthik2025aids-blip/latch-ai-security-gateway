@@ -59,6 +59,9 @@ def record_audit_event(
     state_change: str | None = None,
 ) -> str:
     evt_id = f"evt_{uuid.uuid4().hex[:8]}"
+    audit_arguments = dict(arguments)
+    if tool == "email" and isinstance(audit_arguments.get("body"), str):
+        audit_arguments["body"] = f"[redacted; {len(audit_arguments['body'])} characters]"
     conn.execute(
         """
         INSERT INTO audit_events (
@@ -81,7 +84,7 @@ def record_audit_event(
             stage,
             tool,
             action,
-            json.dumps(sanitize_audit_arguments(arguments), sort_keys=True),
+            json.dumps(sanitize_audit_arguments(audit_arguments), sort_keys=True),
             policy_rule,
             decision,
             reason,

@@ -293,14 +293,65 @@ export interface SettingsPayload {
 
 export interface MailItem {
   email_id: string;
+  organisation_id: string;
+  owner_employee_id: string;
   folder: string;
   sender: string;
   recipients: string[];
+  cc: string[];
   subject: string;
   body: string;
-  attachment_name?: string | null;
+  attachment_file_id: string | null;
   contains_injection: boolean;
   sent_at: string;
+  category: "Primary" | "Updates" | "Promotions";
+  is_read: boolean;
+  is_starred: boolean;
+  previous_folder: string | null;
+  in_reply_to_email_id: string | null;
+  message_kind: "compose" | "reply" | "forward";
+}
+
+export type MailAction =
+  | "mark_read"
+  | "mark_unread"
+  | "star_email"
+  | "unstar_email"
+  | "archive_email"
+  | "restore_email"
+  | "trash_email"
+  | "spam_email"
+  | "unspam_email"
+  | "delete_email";
+
+export interface MailActionResult {
+  request_id: string;
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  reason: string;
+  policy_rule: string;
+  executed: boolean;
+  execution_result: Record<string, unknown> | null;
+  approval_id: string | null;
+  audit_event_id: string;
+  security_signals: string[];
+}
+
+export interface MailSendResult {
+  email_id: string | null;
+  status: "sent" | "pending_approval" | "blocked";
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  executed: boolean;
+  reason: string;
+  approval_id: string | null;
+  sent_at: string | null;
+}
+
+export interface MailDraftResult {
+  email_id: string | null;
+  status: "saved" | "blocked";
+  decision: "ALLOW" | "BLOCK" | "REQUIRE_APPROVAL";
+  executed: boolean;
+  reason: string;
 }
 
 export interface DriveFileItem {

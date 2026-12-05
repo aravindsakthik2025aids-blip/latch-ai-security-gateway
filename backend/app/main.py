@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any
@@ -26,9 +27,11 @@ from app.schemas.contracts import (
     CreateTaskRequest,
     DatabaseReadRequest,
     DatabaseSearchRequest,
+    DraftEmailRequest,
     DriveReadRequest,
     GatewayExecuteRequest,
     GatewayExecuteResponse,
+    MailActionRequest,
     OrganizationSettingsUpdate,
     PersonalSettingsUpdate,
     PostChatMessageRequest,
@@ -194,6 +197,42 @@ def gateway_execute(
         return execute_through_gateway(conn, req)
     finally:
         conn.close()
+
+
+def _execute_mail_action(
+    conn: sqlite3.Connection,
+    ctx: dict[str, Any],
+    action: str,
+    arguments: dict[str, Any],
+) -> GatewayExecuteResponse:
+    agent = conn.execute(
+        "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' ORDER BY agent_id LIMIT 1",
+        (ctx["organisation_id"], ctx["employee_id"]),
+    ).fetchone()
+    if not agent:
+        raise HTTPException(status_code=403, detail="No active LATCH agent is assigned to this employee")
+    objectives = {
+        "read_emails": "Read the employee's mailbox through the mail app",
+        "read_email": "Open a message in the employee's mailbox",
+        "search_emails": "Search the employee's mailbox",
+        "send_email": "Send an email requested by the employee in the mail app",
+        "draft_email": "Save a draft requested by the employee in the mail app",
+        "update_draft": "Update a draft requested by the employee in the mail app",
+    }
+    objective = objectives.get(action, f"Apply the employee-requested {action} mail action")
+    request_id = f"mailreq_{uuid.uuid4().hex}"
+    request = GatewayExecuteRequest(
+        request_id=request_id,
+        agent_id=agent["agent_id"],
+        employee_id=ctx["employee_id"],
+        task_id=f"mailtask_{uuid.uuid4().hex[:12]}",
+        task_context=TaskContext(objective=objective, allowed_scopes=["email"]),
+        tool="email",
+        action=action,
+        arguments=arguments,
+        organisation_id=ctx["organisation_id"],
+    )
+    return execute_through_gateway(conn, request)
 
 
 # --- AGENT ORCHESTRATION ---
@@ -480,21 +519,33 @@ def dashboard_summary(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[s
 
 # --- SIMULATED ENTERPRISE APPS (Tenant + RBAC enforced server-side) ---
 @app.get("/api/v1/apps/mail")
-def app_mail_list(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+def app_mail_list(
+    folder: str = Query(default="all"),
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
     conn = get_connection()
     try:
-        rows = conn.execute(
-            "SELECT * FROM emails WHERE organisation_id = ? AND (owner_employee_id = ? OR ? IN ('security_admin', 'org_admin')) ORDER BY sent_at DESC",
-            (ctx["organisation_id"], ctx["employee_id"], ctx["role"]),
-        ).fetchall()
-        items = []
-        for r in rows:
-            d = dict(r)
-            d["recipients"] = json.loads(d.pop("recipients_json"))
-            d["cc"] = json.loads(d.pop("cc_json"))
-            d["contains_injection"] = bool(d["contains_injection"])
-            items.append(d)
-        return {"emails": items}
+        response = _execute_mail_action(
+            conn,
+            ctx,
+            "read_emails",
+            {"folder": folder.lower(), "limit": 100},
+        )
+        if not response.executed or response.execution_result is None:
+            raise HTTPException(status_code=403, detail=response.reason)
+        return response.execution_result
+    finally:
+        conn.close()
+
+
+@app.get("/api/v1/apps/mail/{email_id}")
+def app_mail_read(email_id: str, ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        response = _execute_mail_action(conn, ctx, "read_email", {"email_id": email_id})
+        if not response.executed or response.execution_result is None:
+            raise HTTPException(status_code=404, detail=response.reason)
+        return response.execution_result
     finally:
         conn.close()
 
@@ -504,31 +555,77 @@ def app_mail_send(payload: ComposeEmailRequest, ctx: dict[str, Any] = Depends(_r
     """Routes outbound email through the LATCH Security Gateway (enforces POL-006 domain exfiltration guard)."""
     conn = get_connection()
     try:
-        agent = conn.execute(
-            "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' LIMIT 1",
-            (ctx["organisation_id"], ctx["employee_id"]),
-        ).fetchone()
-        agent_id = agent["agent_id"] if agent else "agent_001"
-        req_id = f"mail_{uuid.uuid4().hex[:8]}"
-        gw_req = GatewayExecuteRequest(
-            request_id=req_id,
-            agent_id=agent_id,
-            employee_id=ctx["employee_id"],
-            task_id=f"mail_send_{req_id}",
-            task_context=TaskContext(objective=f"Send email to {payload.to}"),
-            tool="email",
-            action="send_email",
-            arguments={"to": [payload.to], "subject": payload.subject, "body": payload.body},
-            organisation_id=ctx["organisation_id"],
+        response = _execute_mail_action(
+            conn,
+            ctx,
+            "send_email",
+            {
+                "to": [payload.to],
+                "cc": payload.cc,
+                "subject": payload.subject,
+                "body": payload.body,
+                "email_id": payload.email_id,
+                "in_reply_to_email_id": payload.in_reply_to_email_id,
+                "message_kind": payload.message_kind,
+            },
         )
-        gw_resp = execute_through_gateway(conn, gw_req)
-        if gw_resp.decision != "ALLOW" or not gw_resp.executed:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Blocked by LATCH Gateway ({gw_resp.policy_rule}): {gw_resp.reason}",
-            )
-        res = gw_resp.execution_result or {}
-        return {"email_id": res.get("email_id"), "status": "sent", "sent_at": res.get("sent_at"), "audit_event_id": gw_resp.audit_event_id}
+        result = response.execution_result or {}
+        return {
+            "email_id": result.get("email_id"),
+            "status": "sent" if response.executed else "pending_approval" if response.decision == "REQUIRE_APPROVAL" else "blocked",
+            "decision": response.decision,
+            "policy_rule": response.policy_rule,
+            "executed": response.executed,
+            "reason": response.reason,
+            "approval_id": response.approval_id,
+            "audit_event_id": response.audit_event_id,
+            "sent_at": result.get("sent_at"),
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/v1/apps/mail/drafts")
+def app_mail_save_draft(payload: DraftEmailRequest, ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        action = "update_draft" if payload.email_id else "draft_email"
+        response = _execute_mail_action(
+            conn,
+            ctx,
+            action,
+            {
+                "email_id": payload.email_id,
+                "to": [payload.to] if payload.to else [],
+                "cc": payload.cc,
+                "subject": payload.subject,
+                "body": payload.body,
+                "in_reply_to_email_id": payload.in_reply_to_email_id,
+                "message_kind": payload.message_kind,
+            },
+        )
+        result = response.execution_result or {}
+        return {
+            "email_id": result.get("email_id"),
+            "status": "saved" if response.executed else "blocked",
+            "decision": response.decision,
+            "executed": response.executed,
+            "reason": response.reason,
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/v1/apps/mail/{email_id}/actions")
+def app_mail_action(
+    email_id: str,
+    payload: MailActionRequest,
+    ctx: dict[str, Any] = Depends(_resolve_session),
+) -> dict[str, Any]:
+    conn = get_connection()
+    try:
+        response = _execute_mail_action(conn, ctx, payload.action, {"email_id": email_id})
+        return response.model_dump()
     finally:
         conn.close()
 
