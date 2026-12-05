@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.audit.service import record_audit_event
+from app.core.config import get_settings_config
 from app.gateway.service import execute_through_gateway
+from app.integrations.gemini.provider import GeminiQuotaRejected, plan_with_gemini
 from app.models.db import utc_now
 from app.schemas.contracts import GatewayExecuteRequest, TaskContext
 
@@ -385,7 +387,35 @@ def run_agent_task(
         executed=True,
     )
 
-    proposals = ACTIVE_PROVIDER.plan_proposals(prompt, scenario_hint)
+    provider_used = ACTIVE_PROVIDER.name
+    fallback_reason: str | None = None
+    cfg = get_settings_config()
+
+    if cfg.gemini_enabled and not scenario_hint:
+        try:
+            raw_proposals, meta = plan_with_gemini(
+                conn,
+                organisation_id=organisation_id,
+                employee_id=employee_id,
+                prompt=prompt,
+            )
+            proposals = [
+                PlannedProposal(
+                    step_title=p["step_title"],
+                    tool=p["tool"],
+                    action=p["action"],
+                    arguments=p["arguments"],
+                )
+                for p in raw_proposals
+            ]
+            provider_used = str(meta["provider"])
+        except (GeminiQuotaRejected, Exception) as exc:  # noqa: BLE001 — fail safe to deterministic fallback
+            fallback_reason = getattr(exc, "code", type(exc).__name__)
+            proposals = ACTIVE_PROVIDER.plan_proposals(prompt, scenario_hint)
+            provider_used = ACTIVE_PROVIDER.name
+    else:
+        proposals = ACTIVE_PROVIDER.plan_proposals(prompt, scenario_hint)
+
     steps_output: list[dict[str, Any]] = []
     overall_status = "COMPLETED"
 
@@ -426,7 +456,6 @@ def run_agent_task(
         elif gw_resp.decision == "BLOCK" and overall_status != "WAITING_FOR_APPROVAL":
             overall_status = "BLOCKED_PARTIAL" if any(s["executed"] for s in steps_output) else "BLOCKED"
 
-    provider_used = ACTIVE_PROVIDER.name
     summary = ACTIVE_PROVIDER.summarize(prompt, steps_output)
 
     now = utc_now()
@@ -444,6 +473,7 @@ def run_agent_task(
         "agent_id": agent_id,
         "objective": prompt,
         "provider": provider_used,
+        "fallback_reason": fallback_reason,
         "status": overall_status,
         "summary": summary,
         "steps": steps_output,

@@ -105,6 +105,16 @@ class OrganizationSettingsUpdate(BaseModel):
     name: str = Field(..., min_length=2, max_length=120)
 
 
+class AiRuntimeSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kill_switch_enabled: bool | None = None
+    daily_request_limit: int | None = Field(default=None, ge=1, le=100)
+    monthly_request_limit: int | None = Field(default=None, ge=1, le=1000)
+    max_input_tokens: int | None = Field(default=None, ge=256, le=16000)
+    max_output_tokens: int | None = Field(default=None, ge=64, le=2000)
+
+
 class DriveReadRequest(BaseModel):
     filename: str = Field(..., min_length=1, max_length=255)
     objective: str = Field(default="Inspect document in Enterprise Drive", min_length=1, max_length=500)

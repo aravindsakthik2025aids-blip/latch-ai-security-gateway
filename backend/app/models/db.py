@@ -326,6 +326,46 @@ CREATE TABLE IF NOT EXISTS tool_execution_receipts (
     executed_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ai_runtime_settings (
+    setting_key TEXT PRIMARY KEY,
+    kill_switch_enabled INTEGER NOT NULL DEFAULT 0,
+    daily_request_limit INTEGER NOT NULL DEFAULT 50,
+    monthly_request_limit INTEGER NOT NULL DEFAULT 500,
+    max_input_tokens INTEGER NOT NULL DEFAULT 8000,
+    max_output_tokens INTEGER NOT NULL DEFAULT 1000,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gemini_usage_records (
+    usage_id TEXT PRIMARY KEY,
+    organisation_id TEXT NOT NULL,
+    employee_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    utc_date TEXT NOT NULL,
+    utc_month TEXT NOT NULL,
+    status TEXT NOT NULL,
+    estimated_input_tokens INTEGER NOT NULL DEFAULT 0,
+    actual_input_tokens INTEGER,
+    actual_output_tokens INTEGER,
+    failure_reason TEXT,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+
+-- Query-pattern performance indexes
+CREATE INDEX IF NOT EXISTS idx_employees_org ON employees(organisation_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_emp ON sessions(employee_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_emails_owner_folder ON emails(organisation_id, owner_employee_id, folder, sent_at);
+CREATE INDEX IF NOT EXISTS idx_drive_org_file ON drive_files(organisation_id, filename);
+CREATE INDEX IF NOT EXISTS idx_db_records_org_table ON company_db_records(organisation_id, table_name);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_org_emp ON agent_runs(organisation_id, employee_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_approvals_org_status ON approval_requests(organisation_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_org_ts ON audit_events(organisation_id, timestamp);
+CREATE INDEX IF NOT EXISTS idx_audit_run_id ON audit_events(run_id);
+CREATE INDEX IF NOT EXISTS idx_sec_events_org_ts ON security_events(organisation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_gemini_usage_day_month ON gemini_usage_records(utc_date, utc_month, status);
+
 -- Append-only enforcement triggers on audit_events and security_events
 CREATE TRIGGER IF NOT EXISTS trg_audit_events_no_update
 BEFORE UPDATE ON audit_events

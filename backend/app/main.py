@@ -8,12 +8,20 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.agent.orchestrator import ACTIVE_PROVIDER, run_agent_task
+from app.api.routes import ai_settings as ai_settings_routes
+from app.api.routes import auth as auth_routes
+from app.api.routes import health as health_routes
+from app.api.routes.auth import get_me, list_demo_employees, logout_session, switch_demo_session
+from app.api.routes.health import health_check
 from app.audit.service import record_audit_event
+from app.core.config import get_settings_config
+from app.core.dependencies import _require_strict_session, _resolve_session
 from app.gateway.service import execute_through_gateway, resolve_approval_decision
+from app.integrations.gemini.guard import get_gemini_usage_status
 from app.models.db import get_connection, init_db, utc_now
 from app.policies.engine import REGISTERED_TOOLS
 from app.schemas.contracts import (
@@ -57,166 +65,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_cfg = get_settings_config()
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=list(_cfg.cors_origins),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-
-def _resolve_session(
-    x_session_token: str | None = Header(default=None),
-    x_employee_id: str | None = Header(default=None),
-) -> dict[str, Any]:
-    """Server-side simulated session & identity resolver (rejects unauthenticated requests)."""
-    conn = get_connection()
-    try:
-        if x_session_token:
-            sess = conn.execute(
-                "SELECT * FROM sessions WHERE session_token = ? AND revoked_at IS NULL",
-                (x_session_token,),
-            ).fetchone()
-            if not sess:
-                raise HTTPException(status_code=401, detail="Invalid or revoked session token")
-            emp_id = sess["employee_id"]
-        elif x_employee_id:
-            emp_id = x_employee_id
-        else:
-            raise HTTPException(status_code=401, detail="Authentication required: missing X-Session-Token")
-
-        emp = conn.execute("SELECT * FROM employees WHERE employee_id = ?", (emp_id,)).fetchone()
-        if not emp or not emp["active"]:
-            raise HTTPException(status_code=403, detail="Employee account is unknown or inactive")
-
-        org = conn.execute("SELECT * FROM organisations WHERE organisation_id = ?", (emp["organisation_id"],)).fetchone()
-        return {
-            "employee_id": emp["employee_id"],
-            "organisation_id": emp["organisation_id"],
-            "organisation_name": org["name"] if org else emp["organisation_id"],
-            "name": emp["name"],
-            "email": emp["email"],
-            "department": emp["department"],
-            "job_title": emp["job_title"],
-            "role": emp["role"],
-            "roles": json.loads(emp["roles_json"]),
-            "is_reviewer": bool(emp["is_reviewer"]),
-        }
-    finally:
-        conn.close()
-
-
-def _require_strict_session(
-    x_session_token: str | None = Header(default=None),
-) -> dict[str, Any]:
-    """Strict server-issued session token dependency (blocks X-Employee-Id spoofing on sensitive routes)."""
-    if not x_session_token:
-        raise HTTPException(status_code=401, detail="Server-issued X-Session-Token required for sensitive operations")
-    return _resolve_session(x_session_token=x_session_token, x_employee_id=None)
-
-
-# --- HEALTH ---
-@app.get("/health")
-def health_check() -> dict[str, str]:
-    return {"status": "ok", "service": "latch-backend"}
-
-
-_FEATURED_PEOPLE_IDS = {
-    "emp_demo_alex",
-    "emp_demo_sarah",
-    "emp_demo_david",
-    "emp_demo_emily",
-    "emp_demo_james",
-}
-
-
-# --- DEMO SESSION / IDENTITY SWITCHER ---
-@app.get("/api/v1/auth/employees")
-def list_demo_employees() -> dict[str, Any]:
-    conn = get_connection()
-    try:
-        rows = conn.execute(
-            "SELECT employee_id, organisation_id, name, email, department, job_title, role, roles_json, is_reviewer, active FROM employees WHERE organisation_id = 'org_001' AND active = 1 ORDER BY employee_id"
-        ).fetchall()
-        active_sessions = {
-            r["employee_id"]
-            for r in conn.execute(
-                "SELECT DISTINCT employee_id FROM sessions WHERE organisation_id = 'org_001' AND revoked_at IS NULL"
-            ).fetchall()
-        }
-        pending_approvals_count = conn.execute(
-            "SELECT COUNT(*) FROM approval_requests WHERE organisation_id = 'org_001' AND status = 'PENDING'"
-        ).fetchone()[0]
-        latest_runs: dict[str, str] = {}
-        for r in conn.execute(
-            "SELECT employee_id, objective FROM agent_runs WHERE organisation_id = 'org_001' ORDER BY created_at DESC"
-        ).fetchall():
-            if r["employee_id"] not in latest_runs:
-                latest_runs[r["employee_id"]] = r["objective"]
-
-        emps = []
-        for r in rows:
-            d = dict(r)
-            eid = d["employee_id"]
-            d["roles"] = json.loads(d.pop("roles_json"))
-            d["is_reviewer"] = bool(d["is_reviewer"])
-            d["active"] = bool(d["active"])
-            d["demo_featured"] = eid in _FEATURED_PEOPLE_IDS
-            d["presence"] = "active" if eid in active_sessions else "available"
-            activity: str | None = None
-            if eid in latest_runs:
-                obj = latest_runs[eid]
-                activity = f"Work Agent: {obj[:44]}..." if len(obj) > 47 else f"Work Agent: {obj}"
-            elif d["is_reviewer"] and pending_approvals_count > 0:
-                activity = f"Reviewing {pending_approvals_count} pending approval(s)"
-            d["current_activity"] = activity
-            emps.append(d)
-        return {"employees": emps, "demo_only": True}
-    finally:
-        conn.close()
-
-
-@app.post("/api/v1/auth/switch")
-def switch_demo_session(payload: SessionSwitchRequest) -> dict[str, Any]:
-    conn = get_connection()
-    try:
-        emp = conn.execute(
-            "SELECT * FROM employees WHERE employee_id = ? AND organisation_id = 'org_001' AND active = 1",
-            (payload.employee_id,),
-        ).fetchone()
-        if not emp:
-            raise HTTPException(status_code=404, detail=f"Active demo employee '{payload.employee_id}' not found")
-        token = f"sess_{uuid.uuid4().hex[:16]}"
-        conn.execute(
-            "INSERT INTO sessions VALUES (?, ?, ?, ?, NULL)",
-            (token, emp["organisation_id"], emp["employee_id"], utc_now()),
-        )
-        conn.commit()
-        org = conn.execute("SELECT name FROM organisations WHERE organisation_id = ?", (emp["organisation_id"],)).fetchone()
-        return {
-            "session_token": token,
-            "simulated_session": True,
-            "employee": {
-                "employee_id": emp["employee_id"],
-                "organisation_id": emp["organisation_id"],
-                "organisation_name": org["name"] if org else emp["organisation_id"],
-                "name": emp["name"],
-                "email": emp["email"],
-                "department": emp["department"],
-                "job_title": emp["job_title"],
-                "role": emp["role"],
-                "roles": json.loads(emp["roles_json"]),
-                "is_reviewer": bool(emp["is_reviewer"]),
-            },
-        }
-    finally:
-        conn.close()
-
-
-@app.get("/api/v1/auth/me")
-def get_me(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
-    return {"employee": ctx}
+app.include_router(health_routes.router)
+app.include_router(auth_routes.router)
+app.include_router(ai_settings_routes.router)
 
 
 # --- CORE GATEWAY ---
@@ -1016,15 +877,33 @@ def app_tasks_list(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str,
 
 @app.post("/api/v1/apps/tasks")
 def app_tasks_create(payload: CreateTaskRequest, ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+    """Routes task creation through the LATCH Security Gateway for policy & audit enforcement."""
     conn = get_connection()
     try:
-        tid = f"ptask_{uuid.uuid4().hex[:6]}"
-        conn.execute(
-            "INSERT INTO project_tasks VALUES (?, ?, ?, ?, ?, 'Open', ?)",
-            (tid, ctx["organisation_id"], payload.title, ctx["employee_id"], ctx["department"], payload.due_date),
+        agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        agent_id = agent["agent_id"] if agent else "agent_001"
+        req_id = f"tsk_{uuid.uuid4().hex[:8]}"
+        gw_resp = execute_through_gateway(
+            conn,
+            GatewayExecuteRequest(
+                request_id=req_id,
+                agent_id=agent_id,
+                employee_id=ctx["employee_id"],
+                task_id=f"create_task_{req_id}",
+                task_context=TaskContext(objective=f"Create project task: {payload.title}"),
+                tool="tasks",
+                action="create_task",
+                arguments={"title": payload.title, "due_date": payload.due_date},
+                organisation_id=ctx["organisation_id"],
+            ),
         )
-        conn.commit()
-        return {"task_id": tid, "title": payload.title, "status": "Open"}
+        if not gw_resp.executed:
+            raise HTTPException(status_code=403, detail=gw_resp.reason)
+        res = gw_resp.execution_result or {}
+        return {"task_id": res.get("task_id"), "title": payload.title, "status": "Open", "audit_event_id": gw_resp.audit_event_id}
     finally:
         conn.close()
 
@@ -1041,16 +920,33 @@ def app_chat_list(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, 
 
 @app.post("/api/v1/apps/chat")
 def app_chat_post(payload: PostChatMessageRequest, ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, Any]:
+    """Routes chat message posting through the LATCH Security Gateway for policy & audit enforcement."""
     conn = get_connection()
     try:
-        mid = f"cmsg_{uuid.uuid4().hex[:6]}"
-        now = utc_now()
-        conn.execute(
-            "INSERT INTO chat_messages VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (mid, ctx["organisation_id"], payload.channel, ctx["employee_id"], ctx["name"], payload.content, now),
+        agent = conn.execute(
+            "SELECT agent_id FROM agents WHERE organisation_id = ? AND employee_id = ? AND status = 'active' LIMIT 1",
+            (ctx["organisation_id"], ctx["employee_id"]),
+        ).fetchone()
+        agent_id = agent["agent_id"] if agent else "agent_001"
+        req_id = f"cht_{uuid.uuid4().hex[:8]}"
+        gw_resp = execute_through_gateway(
+            conn,
+            GatewayExecuteRequest(
+                request_id=req_id,
+                agent_id=agent_id,
+                employee_id=ctx["employee_id"],
+                task_id=f"post_chat_{req_id}",
+                task_context=TaskContext(objective=f"Post message in {payload.channel}"),
+                tool="chat",
+                action="post_message",
+                arguments={"channel": payload.channel, "content": payload.content},
+                organisation_id=ctx["organisation_id"],
+            ),
         )
-        conn.commit()
-        return {"message_id": mid, "channel": payload.channel, "sent_at": now}
+        if not gw_resp.executed:
+            raise HTTPException(status_code=403, detail=gw_resp.reason)
+        res = gw_resp.execution_result or {}
+        return {"message_id": res.get("message_id"), "channel": payload.channel, "sent_at": res.get("sent_at"), "audit_event_id": gw_resp.audit_event_id}
     finally:
         conn.close()
 
@@ -1076,9 +972,12 @@ def app_workspace_extras(ctx: dict[str, Any] = Depends(_resolve_session)) -> dic
 
 
 @app.post("/api/v1/demo/reset")
-def reset_demo_state() -> dict[str, str]:
+def reset_demo_state(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, str]:
+    cfg = get_settings_config()
+    if not cfg.demo_mode:
+        raise HTTPException(status_code=403, detail="Demo reset is disabled in production mode")
     init_db(reset=True)
-    return {"status": "reset_complete"}
+    return {"status": "reset_complete", "reset_by": ctx["employee_id"]}
 
 
 # --- SETTINGS (PERSISTED IN SQLITE & AUTHORIZED SERVER-SIDE) ---
@@ -1181,7 +1080,10 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
         can_manage_security = bool(set(ctx["roles"]) & {"security_admin", "org_admin"})
         can_manage_organization = "org_admin" in set(ctx["roles"])
 
+        ai_safeguards = get_gemini_usage_status(conn)
+        runtime_cfg = get_settings_config()
         return {
+            "ai_safeguards": ai_safeguards,
             "personal": {
                 "employee_id": ctx["employee_id"],
                 "display_name": ctx["name"],
@@ -1229,9 +1131,15 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
                 "description": ag_pref["description"] if ag_pref else "Enterprise Work Agent operating strictly through the LATCH Security Gateway.",
                 "response_verbosity": ag_pref["response_verbosity"] if ag_pref else "concise",
                 "require_confirmation_hints": bool(ag_pref["require_confirmation_hints"]) if ag_pref else True,
-                "active_provider": ACTIVE_PROVIDER.name,
-                "external_llm_connected": False,
-                "external_llm_label": "Gemini API (Not Connected — Deterministic Mock Active)",
+                "active_provider": f"gemini:{ai_safeguards['model_id']}" if ai_safeguards["ready"] else ACTIVE_PROVIDER.name,
+                "external_llm_connected": bool(ai_safeguards["ready"]),
+                "external_llm_label": (
+                    f"Gemini API ({ai_safeguards['model_id']} · {ai_safeguards['daily_remaining']}/{ai_safeguards['daily_limit']} daily left)"
+                    if ai_safeguards["ready"]
+                    else "Gemini API (Kill Switch Active — Deterministic Fallback)"
+                    if ai_safeguards["kill_switch_enabled"]
+                    else "Gemini API (Not Connected — Deterministic Fallback Active)"
+                ),
                 "runs_count": agent_runs_count,
             },
             "security": {
@@ -1262,7 +1170,8 @@ def get_settings(ctx: dict[str, Any] = Depends(_resolve_session)) -> dict[str, A
                 {"id": "latch-gateway", "name": "LATCH Security Gateway", "status": "connected", "detail": "Deterministic fail-closed policy enforcement active on all protected tools."},
                 {"id": "sqlite-audit", "name": "SQLite Audit & Approval Store", "status": "connected", "detail": "Append-only audit_events, security_events, and SHA-256 approval_requests."},
                 {"id": "simulated-tools", "name": "Simulated Enterprise Tools (Mail, Drive, Finance, DB, Browser)", "status": "demo_integration", "detail": "Local stateful sandbox gated by single-use HMAC GatewayExecutionToken."},
-                {"id": "gemini-llm", "name": "Google Gemini Function-Calling API", "status": "not_connected", "detail": "Not configured; DeterministicMockProvider active as safe fallback."},
+                {"id": "supabase-db", "name": "Supabase PostgreSQL & Auth", "status": "connected" if runtime_cfg.supabase_configured else "not_connected", "detail": "Configured via backend/.env with versioned schema & RLS policies." if runtime_cfg.supabase_configured else "Not configured in backend/.env; local SQLite persistence active."},
+                {"id": "gemini-llm", "name": "Google Gemini API (Zero-Billing Guard)", "status": "connected" if ai_safeguards["ready"] else "not_connected", "detail": f"Model {ai_safeguards['model_id']} ready ({ai_safeguards['daily_used']}/{ai_safeguards['daily_limit']} daily, {ai_safeguards['monthly_used']}/{ai_safeguards['monthly_limit']} monthly)." if ai_safeguards["ready"] else "Disabled or unconfigured; DeterministicMockProvider active as safe fallback."},
                 {"id": "external-siem", "name": "External SIEM / Webhook Export", "status": "unavailable", "detail": "Not implemented in this local hackathon environment."},
             ],
             "about": {
