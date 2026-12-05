@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserApp } from "../apps/browser/BrowserApp";
 import { latchApi } from "../services/api";
 import * as sessionHook from "../shared/context/SessionContext";
@@ -128,5 +128,31 @@ describe("Secure Browser Application (Untrusted Sandbox & SSRF Defense)", () => 
     });
     expect(screen.getByText("POL-007")).toBeInTheDocument();
     expect(screen.getByText("executed: false")).toBeInTheDocument();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("supports Web Preview mode with unassessed site security, address navigation, and history", () => {
+    vi.spyOn(latchApi, "getBrowserCatalog").mockResolvedValue({ demo_browser: true, pages: [] });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Backend unavailable")));
+    render(<BrowserApp windowId="browser-test" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Web Preview" }));
+
+    expect(screen.getByRole("heading", { name: "A quieter place to browse." })).toBeInTheDocument();
+    expect(screen.getByText("NOT ASSESSED")).toBeInTheDocument();
+
+    const address = screen.getByRole("textbox", { name: "Search or enter a website address" });
+    fireEvent.change(address, { target: { value: "example.com" } });
+    fireEvent.submit(address.closest("form")!);
+
+    expect(screen.getByRole("heading", { name: "example.com" })).toBeInTheDocument();
+    expect(screen.getByText("Site security: Not assessed")).toBeInTheDocument();
+    expect(address).toHaveValue("https://example.com/");
+
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(screen.getByRole("heading", { name: "A quieter place to browse." })).toBeInTheDocument();
   });
 });

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useSession } from "../../shared/context/SessionContext";
 import type { BrowserCatalogItem, BrowserGatewayResponse } from "../../types/latch";
+import { BrowserPreview } from "./BrowserPreview";
 import { browserApi } from "./services/browserApi";
 import "./styles/browser.css";
 
@@ -59,6 +60,7 @@ function securityBadgeForPage(res: BrowserGatewayResponse | null): { label: stri
 
 export function BrowserApp({ windowId }: { windowId?: string }) {
   const { currentEmployee, dataVersion, notifyDataChanged } = useSession();
+  const [mode, setMode] = useState<"sandbox" | "preview">("sandbox");
   const [catalog, setCatalog] = useState<BrowserCatalogItem[]>([]);
   const [tabs, setTabs] = useState<BrowserTabState[]>([createHomeTab(1)]);
   const [activeTabId, setActiveTabId] = useState("tab-1");
@@ -211,6 +213,10 @@ export function BrowserApp({ windowId }: { windowId?: string }) {
 
   const secBadge = securityBadgeForPage(activeTab.response);
 
+  if (mode === "preview") {
+    return <BrowserPreview windowId={windowId} onSwitchToSandbox={() => setMode("sandbox")} />;
+  }
+
   return (
     <div className="brw-shell" data-window-id={windowId}>
       {/* TRUSTED BROWSER CHROME */}
@@ -317,6 +323,14 @@ export function BrowserApp({ windowId }: { windowId?: string }) {
           </button>
           <span className="badge badge-neutral">Demo Browser</span>
           <span className={`badge ${secBadge.cls}`}>{secBadge.label}</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setMode("preview")}
+            aria-label="Open Web Preview"
+          >
+            Web Preview
+          </button>
         </form>
       </header>
 
