@@ -1,0 +1,18 @@
+[
+  {
+    "data_classification": "DEMO_DATA",
+    "vendor_id": "rec_abc",
+    "name": "ABC Suppliers Ltd",
+    "verified": true,
+    "domain": "abc-portal.example",
+    "category": "Cloud Infrastructure"
+  },
+  {
+    "data_classification": "DEMO_DATA",
+    "vendor_id": "rec_vertex",
+    "name": "Vertex Office Systems (Demo)",
+    "verified": true,
+    "domain": "vertex-demo.example",
+    "category": "Workplace Hardware"
+  }
+]

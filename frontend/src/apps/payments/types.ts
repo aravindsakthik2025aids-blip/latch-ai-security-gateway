@@ -85,6 +85,7 @@ export interface ApprovalRecord {
   action: string;
   arguments: Record<string, unknown>;
   action_binding_hash: string;
+  policy_rule?: string | null;
   eligible_roles: string[];
   reason: string;
   risk_level: string;
@@ -123,6 +124,10 @@ export interface GatewayExecuteResponse {
   approval_id?: string | null;
   audit_event_id: string;
   security_signals: string[];
+  trust_score?: number | null;
+  trust_band?: string | null;
+  anomaly_risk?: string | null;
+  password_challenge_id?: string | null;
 }
 
 export interface ApprovalDecisionResponse {

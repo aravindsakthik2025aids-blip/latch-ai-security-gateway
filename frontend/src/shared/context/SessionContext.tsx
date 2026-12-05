@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { subscribeDemoState } from "../../demo/simulationEngine";
 import { latchApi, setSessionCredentials } from "../../services/api";
 import type { EmployeeProfile } from "../../types/latch";
 
@@ -153,6 +154,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [currentEmployee, switchEmployee]);
 
   useEffect(() => {
+    return subscribeDemoState(() => {
+      setDataVersion((v) => v + 1);
+    });
+  }, []);
+
+  useEffect(() => {
     let active = true;
     void (async () => {
       setIsLoadingSession(true);
@@ -239,4 +246,8 @@ export function useSession(): SessionContextValue {
     throw new Error("useSession must be used within SessionProvider");
   }
   return ctx;
+}
+
+export function useOptionalSession(): SessionContextValue | null {
+  return useContext(SessionContext);
 }

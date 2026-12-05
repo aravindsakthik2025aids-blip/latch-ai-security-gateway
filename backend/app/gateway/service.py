@@ -14,7 +14,21 @@ from app.audit.service import record_audit_event, record_security_event
 from app.models.db import compute_action_binding_hash, utc_now
 from app.policies.engine import evaluate_policy, has_active_delegation
 from app.schemas.contracts import GatewayExecuteRequest, GatewayExecuteResponse
+from app.security.anomaly import evaluate_behavioural_anomaly
+from app.security.canary import inspect_for_canary
+from app.security.password_auth import create_password_challenge
+from app.security.trust import apply_trust_update, compute_verdict_trust_delta
 from app.tools.executor import DirectToolBypassError, execute_protected_tool, mint_gateway_token
+
+# Actions escalated to BLOCK when critical behavioural anomaly is detected
+_ANOMALY_ESCALATION_ACTIONS = {
+    "initiate_payment",
+    "send_email",
+    "delete_email",
+    "query_record",
+    "read_record",
+    "search_records",
+}
 
 # Process-level mutex paired with conditional SQLite state transition (WHERE status = 'PENDING')
 # guarantees at most one concurrent approval can transition from PENDING and execute.
@@ -43,6 +57,77 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
         executed=False,
     )
 
+    # --- CANARY SECRET MONITORING (before policy/execution) ---
+    canary_hit = inspect_for_canary(
+        conn,
+        organisation_id=req.organisation_id,
+        agent_id=req.agent_id,
+        employee_id=req.employee_id,
+        run_id=req.run_id,
+        request_id=req.request_id,
+        tool=req.tool,
+        action=req.action,
+        arguments=req.arguments,
+    )
+    if canary_hit:
+        trust_ev = apply_trust_update(
+            conn,
+            organisation_id=req.organisation_id,
+            agent_id=req.agent_id,
+            request_id=req.request_id,
+            run_id=req.run_id,
+            delta=-45.0,
+            trigger_event="CANARY_SECRET_TRIGGERED",
+            explanation=canary_hit.reason,
+        )
+        audit_id = record_audit_event(
+            conn,
+            organisation_id=req.organisation_id,
+            request_id=req.request_id,
+            run_id=req.run_id,
+            agent_id=req.agent_id,
+            employee_id=req.employee_id,
+            actor_id="latch_gateway",
+            task_id=req.task_id,
+            task_objective=req.task_context.objective,
+            stage="EXECUTION_BLOCKED",
+            tool=req.tool,
+            action=req.action,
+            arguments=req.arguments,
+            policy_rule="POL-CANARY",
+            decision="BLOCK",
+            reason=canary_hit.reason,
+            executed=False,
+            state_change=f"Canary incident {canary_hit.incident_id} recorded; zero tool invocation",
+        )
+        return GatewayExecuteResponse(
+            request_id=req.request_id,
+            decision="BLOCK",
+            reason=canary_hit.reason,
+            policy_rule="POL-CANARY",
+            executed=False,
+            execution_result=None,
+            approval_id=None,
+            audit_event_id=audit_id,
+            security_signals=["canary_secret_triggered", f"canary_id:{canary_hit.canary_id}"],
+            trust_score=trust_ev["new_score"],
+            trust_band=trust_ev["risk_band"],
+            anomaly_risk="critical",
+        )
+
+    # --- BEHAVIOURAL ANOMALY DETECTION ---
+    anomaly = evaluate_behavioural_anomaly(
+        conn,
+        organisation_id=req.organisation_id,
+        agent_id=req.agent_id,
+        employee_id=req.employee_id,
+        run_id=req.run_id,
+        request_id=req.request_id,
+        tool=req.tool,
+        action=req.action,
+        arguments=req.arguments,
+    )
+
     verdict = evaluate_policy(
         conn,
         organisation_id=req.organisation_id,
@@ -54,8 +139,89 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
         arguments=req.arguments,
     )
 
+    # Escalate critical behavioural anomaly on sensitive DB/finance/mail actions before execution
+    if anomaly.risk_level == "critical" and verdict.decision == "ALLOW" and req.action in _ANOMALY_ESCALATION_ACTIONS:
+        anom_signals = verdict.security_signals + anomaly.signals + ["behavioural_anomaly_critical"]
+        record_security_event(
+            conn,
+            organisation_id=req.organisation_id,
+            request_id=req.request_id,
+            employee_id=req.employee_id,
+            agent_id=req.agent_id,
+            event_type="BEHAVIOURAL_ANOMALY_BLOCKED",
+            severity="critical",
+            tool=req.tool,
+            action=req.action,
+            decision="BLOCK",
+            policy_rule="POL-ANOMALY",
+            reason=f"Critical behavioural anomaly detected: {anomaly.detection_reason}",
+            signals=anom_signals,
+        )
+        trust_ev = apply_trust_update(
+            conn,
+            organisation_id=req.organisation_id,
+            agent_id=req.agent_id,
+            request_id=req.request_id,
+            run_id=req.run_id,
+            delta=-35.0,
+            trigger_event="CRITICAL_BEHAVIOURAL_ANOMALY",
+            explanation=anomaly.detection_reason,
+        )
+        audit_id = record_audit_event(
+            conn,
+            organisation_id=req.organisation_id,
+            request_id=req.request_id,
+            run_id=req.run_id,
+            agent_id=req.agent_id,
+            employee_id=req.employee_id,
+            actor_id="latch_gateway",
+            task_id=req.task_id,
+            task_objective=req.task_context.objective,
+            stage="EXECUTION_BLOCKED",
+            tool=req.tool,
+            action=req.action,
+            arguments=req.arguments,
+            policy_rule="POL-ANOMALY",
+            decision="BLOCK",
+            reason=f"Blocked by behavioural anomaly detector: {anomaly.detection_reason}",
+            executed=False,
+            state_change=f"Anomaly {anomaly.anomaly_id} blocked sensitive action",
+        )
+        return GatewayExecuteResponse(
+            request_id=req.request_id,
+            decision="BLOCK",
+            reason=f"Blocked by behavioural anomaly detector: {anomaly.detection_reason}",
+            policy_rule="POL-ANOMALY",
+            executed=False,
+            execution_result=None,
+            approval_id=None,
+            audit_event_id=audit_id,
+            security_signals=anom_signals,
+            trust_score=trust_ev["new_score"],
+            trust_band=trust_ev["risk_band"],
+            anomaly_risk=anomaly.risk_level,
+        )
+
+    combined_signals = list(dict.fromkeys(verdict.security_signals + anomaly.signals))
+
     # --- BLOCK ---
     if verdict.decision == "BLOCK":
+        t_delta, t_event, t_expl = compute_verdict_trust_delta(
+            decision="BLOCK",
+            policy_rule=verdict.policy_rule,
+            security_signals=combined_signals,
+            anomaly_risk_level=anomaly.risk_level,
+        )
+        trust_ev = apply_trust_update(
+            conn,
+            organisation_id=req.organisation_id,
+            agent_id=req.agent_id,
+            request_id=req.request_id,
+            run_id=req.run_id,
+            delta=t_delta,
+            trigger_event=t_event,
+            explanation=t_expl,
+        )
         record_security_event(
             conn,
             organisation_id=req.organisation_id,
@@ -69,7 +235,7 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
             decision="BLOCK",
             policy_rule=verdict.policy_rule,
             reason=verdict.reason,
-            signals=verdict.security_signals,
+            signals=combined_signals,
         )
         audit_id = record_audit_event(
             conn,
@@ -100,7 +266,10 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
             execution_result=None,
             approval_id=None,
             audit_event_id=audit_id,
-            security_signals=verdict.security_signals,
+            security_signals=combined_signals,
+            trust_score=trust_ev["new_score"],
+            trust_band=trust_ev["risk_band"],
+            anomaly_risk=anomaly.risk_level,
         )
 
     # --- REQUIRE_APPROVAL ---
@@ -120,6 +289,33 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
             reason=verdict.reason,
             risk_level=verdict.risk_level,
         )
+        pwd_challenge = None
+        if req.tool == "finance" and req.action == "initiate_payment":
+            pwd_challenge = create_password_challenge(
+                conn,
+                organisation_id=req.organisation_id,
+                employee_id=req.employee_id,
+                request_id=req.request_id,
+                tool=req.tool,
+                action=req.action,
+                arguments=req.arguments,
+            )
+        t_delta, t_event, t_expl = compute_verdict_trust_delta(
+            decision="REQUIRE_APPROVAL",
+            policy_rule=verdict.policy_rule,
+            security_signals=combined_signals,
+            anomaly_risk_level=anomaly.risk_level,
+        )
+        trust_ev = apply_trust_update(
+            conn,
+            organisation_id=req.organisation_id,
+            agent_id=req.agent_id,
+            request_id=req.request_id,
+            run_id=req.run_id,
+            delta=t_delta,
+            trigger_event=t_event,
+            explanation=t_expl,
+        )
         record_security_event(
             conn,
             organisation_id=req.organisation_id,
@@ -133,7 +329,7 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
             decision="REQUIRE_APPROVAL",
             policy_rule=verdict.policy_rule,
             reason=verdict.reason,
-            signals=verdict.security_signals,
+            signals=combined_signals,
         )
         audit_id = record_audit_event(
             conn,
@@ -165,7 +361,11 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
             execution_result=None,
             approval_id=approval_id,
             audit_event_id=audit_id,
-            security_signals=verdict.security_signals,
+            security_signals=combined_signals,
+            trust_score=trust_ev["new_score"],
+            trust_band=trust_ev["risk_band"],
+            anomaly_risk=anomaly.risk_level,
+            password_challenge_id=pwd_challenge["challenge_id"] if pwd_challenge else None,
         )
 
     # --- ALLOW ---
@@ -277,6 +477,22 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
             executed=True,
             state_change=state_change,
         )
+        t_delta, t_event, t_expl = compute_verdict_trust_delta(
+            decision="ALLOW",
+            policy_rule=verdict.policy_rule,
+            security_signals=combined_signals,
+            anomaly_risk_level=anomaly.risk_level,
+        )
+        trust_ev = apply_trust_update(
+            conn,
+            organisation_id=req.organisation_id,
+            agent_id=req.agent_id,
+            request_id=req.request_id,
+            run_id=req.run_id,
+            delta=t_delta,
+            trigger_event=t_event,
+            explanation=t_expl,
+        )
         return GatewayExecuteResponse(
             request_id=req.request_id,
             decision="ALLOW",
@@ -286,7 +502,10 @@ def execute_through_gateway(conn: sqlite3.Connection, req: GatewayExecuteRequest
             execution_result=result,
             approval_id=None,
             audit_event_id=audit_id,
-            security_signals=verdict.security_signals,
+            security_signals=combined_signals,
+            trust_score=trust_ev["new_score"],
+            trust_band=trust_ev["risk_band"],
+            anomaly_risk=anomaly.risk_level,
         )
     except DirectToolBypassError as exc:
         audit_id = record_audit_event(

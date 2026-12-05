@@ -1,0 +1,18 @@
+{
+  "data_classification": "DEMO_DATA",
+  "normal_tools": [
+    "email",
+    "files",
+    "finance"
+  ],
+  "normal_actions": [
+    "read_emails",
+    "search_emails",
+    "read_file",
+    "search_files",
+    "get_purchase_order",
+    "compare_invoice_po"
+  ],
+  "max_normal_blocks_window": 1,
+  "max_distinct_sensitive_tools_burst": 3
+}

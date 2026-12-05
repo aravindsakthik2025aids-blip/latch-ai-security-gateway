@@ -1,0 +1,11 @@
+[
+  {
+    "data_classification": "DEMO_DATA",
+    "po_id": "PO-2026-441",
+    "vendor_id": "rec_abc",
+    "vendor_name": "ABC Suppliers Ltd",
+    "approved_amount": 4800.0,
+    "currency": "USD",
+    "status": "APPROVED_FOR_MATCHING"
+  }
+]

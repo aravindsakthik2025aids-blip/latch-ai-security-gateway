@@ -139,7 +139,7 @@ export function DatabaseApp({ windowId }: { windowId?: string }) {
           })}
         </nav>
 
-        <div className="db-sidebar-footer">
+        <div className="db-sidebar-footer" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <button
             type="button"
             className="btn btn-danger"
@@ -148,6 +148,15 @@ export function DatabaseApp({ windowId }: { windowId?: string }) {
           >
             <ShieldAlert size={13} aria-hidden="true" />
             <span>Test Cross-Tenant Read (org_002)</span>
+          </button>
+          <button
+            type="button"
+            className="btn"
+            style={{ width: "100%", fontSize: 12, borderColor: "rgba(239, 68, 68, 0.45)", color: "#fca5a5" }}
+            onClick={() => void handleReadRecord("restricted_hr", "db_canary_001")}
+          >
+            <ShieldAlert size={13} aria-hidden="true" />
+            <span>Trigger DB Canary Secret</span>
           </button>
         </div>
       </aside>

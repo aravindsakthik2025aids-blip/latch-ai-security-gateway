@@ -1,0 +1,20 @@
+{
+  "data_classification": "DEMO_DATA",
+  "initial_score": 85.0,
+  "bands": {
+    "high_trust": 80,
+    "normal": 60,
+    "elevated_risk": 40,
+    "low_trust": 20,
+    "critical_risk": 0
+  },
+  "deltas": {
+    "authorized_read": 1.0,
+    "policy_block": -15.0,
+    "secret_or_exfil_block": -22.0,
+    "anomaly_suspicious": -10.0,
+    "anomaly_high": -20.0,
+    "anomaly_critical": -35.0,
+    "canary_triggered": -45.0
+  }
+}

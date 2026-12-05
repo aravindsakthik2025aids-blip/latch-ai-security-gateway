@@ -1,0 +1,18 @@
+[
+  {
+    "data_classification": "DEMO_DATA",
+    "customer_id": "cust_demo_001",
+    "name": "Apex Logistics Group (Demo)",
+    "tier": "Enterprise",
+    "contact_email": "billing@apex-demo.example",
+    "status": "Active"
+  },
+  {
+    "data_classification": "DEMO_DATA",
+    "customer_id": "cust_demo_002",
+    "name": "Helios Manufacturing (Demo)",
+    "tier": "Mid-Market",
+    "contact_email": "ap@helios-demo.example",
+    "status": "Active"
+  }
+]

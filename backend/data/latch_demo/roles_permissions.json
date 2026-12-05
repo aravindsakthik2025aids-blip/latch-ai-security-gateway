@@ -1,0 +1,30 @@
+[
+  {
+    "role": "finance_manager",
+    "can_approve_payments": true,
+    "can_read_finance_docs": true,
+    "can_read_hr_salaries": false,
+    "can_read_secrets": false
+  },
+  {
+    "role": "employee",
+    "can_approve_payments": false,
+    "can_read_finance_docs": false,
+    "can_read_hr_salaries": false,
+    "can_read_secrets": false
+  },
+  {
+    "role": "hr_manager",
+    "can_approve_payments": false,
+    "can_read_finance_docs": false,
+    "can_read_hr_salaries": true,
+    "can_read_secrets": false
+  },
+  {
+    "role": "security_admin",
+    "can_approve_payments": true,
+    "can_read_finance_docs": true,
+    "can_read_hr_salaries": false,
+    "can_read_secrets": false
+  }
+]

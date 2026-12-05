@@ -8,6 +8,7 @@ import {
   FileCheck2,
   FileText,
   History,
+  KeyRound,
   Lock,
   QrCode,
   RefreshCw,
@@ -19,6 +20,9 @@ import {
   Wallet,
   XCircle,
 } from "lucide-react";
+import { consumePendingNavigation, subscribeDemoNavigation } from "../../demo/simulationEngine";
+import { useOptionalSession } from "../../shared/context/SessionContext";
+import type { PasswordChallengeSummary } from "../../types/latch";
 import { PaymentReceiptModal } from "./PaymentReceiptModal";
 import { paymentsApi, syncPaymentSession } from "./paymentsApi";
 import type {
@@ -71,6 +75,8 @@ function getStatusTone(status: string): "allow" | "warn" | "block" | "info" {
 }
 
 export function PaymentsApp({ windowId }: { windowId: string }) {
+  const session = useOptionalSession();
+  const dataVersion = session?.dataVersion ?? 0;
   const [activeTab, setActiveTab] = useState<PaymentsTab>("home");
   const [backendLive, setBackendLive] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -84,6 +90,9 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
   const [finance, setFinance] = useState<FinanceOverviewResponse | null>(null);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEventRecord[]>([]);
+  const [passwordChallenges, setPasswordChallenges] = useState<PasswordChallengeSummary[]>([]);
+  const [pwdInputs, setPwdInputs] = useState<Record<string, string>>({});
+  const [pwdFeedback, setPwdFeedback] = useState<Record<string, { ok: boolean; text: string }>>({});
 
   // Pay Vendor form state
   const [recipientId, setRecipientId] = useState("rec_abc");
@@ -105,7 +114,7 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
   const loadWorkspaceData = useCallback(async () => {
     setLoading(true);
     try {
-      const [healthRes, meRes, empRes, agRes, finRes, aprRes, audRes] = await Promise.all([
+      const [healthRes, meRes, empRes, agRes, finRes, aprRes, audRes, innRes] = await Promise.all([
         paymentsApi.health(),
         paymentsApi.getCurrentEmployee(),
         paymentsApi.listEmployees(),
@@ -113,6 +122,7 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
         paymentsApi.getFinanceOverview(),
         paymentsApi.listApprovals(),
         paymentsApi.listAuditEvents(),
+        paymentsApi.getSecurityInnovations().catch(() => null),
       ]);
 
       setBackendLive(healthRes.status === "ok");
@@ -122,6 +132,9 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
       setFinance(finRes);
       setApprovals(aprRes.approvals);
       setAuditEvents(audRes.events);
+      if (innRes?.password_challenges) {
+        setPasswordChallenges(innRes.password_challenges);
+      }
       setErrorMsg(null);
     } catch (err) {
       setBackendLive(false);
@@ -137,7 +150,33 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
 
   useEffect(() => {
     void loadWorkspaceData();
-  }, [loadWorkspaceData]);
+  }, [loadWorkspaceData, dataVersion]);
+
+  useEffect(() => {
+    const pending = consumePendingNavigation("payments");
+    if (pending?.paymentsTab) setActiveTab(pending.paymentsTab);
+    return subscribeDemoNavigation((nav) => {
+      if (nav.appId === "payments" && nav.paymentsTab) {
+        setActiveTab(nav.paymentsTab);
+      }
+    });
+  }, []);
+
+  async function handleVerifyChallenge(challengeId: string) {
+    const pwd = pwdInputs[challengeId] ?? "";
+    if (!pwd.trim()) return;
+    const res = await paymentsApi.verifyPasswordChallenge(challengeId, pwd);
+    setPwdInputs((prev) => ({ ...prev, [challengeId]: "" }));
+    setPwdFeedback((prev) => ({
+      ...prev,
+      [challengeId]: {
+        ok: res.verified,
+        text: res.reason ?? (res.verified ? "Password verified." : `Rejected (${res.status})`),
+      },
+    }));
+    session?.notifyDataChanged();
+    await loadWorkspaceData();
+  }
 
   const handleSwitchEmployee = useCallback(
     async (employeeId: string) => {
@@ -868,15 +907,64 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
                     </div>
                   </div>
 
+                  {lastGatewayResult.decision === "BLOCK" && (
+                    <div style={{ fontSize: 12, color: "#991b1b", fontWeight: 600 }}>
+                      Note: Password verification cannot override a BLOCK policy decision.
+                    </div>
+                  )}
+
                   {lastGatewayResult.decision === "REQUIRE_APPROVAL" && (
-                    <button
-                      type="button"
-                      className="paytm-btn-navy"
-                      onClick={() => setActiveTab("approvals")}
-                    >
-                      <BadgeCheck size={14} />
-                      Open Approvals Inbox (Switch to Finance Manager to Approve)
-                    </button>
+                    <>
+                      {lastGatewayResult.password_challenge_id && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", paddingTop: 6, borderTop: "1px solid rgba(0,0,0,0.08)" }}>
+                          <KeyRound size={14} color="#002970" />
+                          <label htmlFor={`pay-pwd-${lastGatewayResult.password_challenge_id}`} style={{ fontSize: 12, fontWeight: 600 }}>
+                            Task Password Authorization:
+                          </label>
+                          <input
+                            id={`pay-pwd-${lastGatewayResult.password_challenge_id}`}
+                            type="password"
+                            className="paytm-input"
+                            style={{ width: 170, padding: "5px 8px" }}
+                            value={pwdInputs[lastGatewayResult.password_challenge_id] ?? ""}
+                            onChange={(e) =>
+                              setPwdInputs((p) => ({
+                                ...p,
+                                [lastGatewayResult.password_challenge_id!]: e.target.value,
+                              }))
+                            }
+                            placeholder="Enter demo password"
+                          />
+                          <button
+                            type="button"
+                            className="paytm-btn-navy"
+                            onClick={() => void handleVerifyChallenge(lastGatewayResult.password_challenge_id!)}
+                          >
+                            Authorize Password
+                          </button>
+                          {pwdFeedback[lastGatewayResult.password_challenge_id] && (
+                            <span
+                              role="status"
+                              style={{
+                                width: "100%",
+                                fontSize: 12,
+                                color: pwdFeedback[lastGatewayResult.password_challenge_id].ok ? "#15803d" : "#b91c1c",
+                              }}
+                            >
+                              {pwdFeedback[lastGatewayResult.password_challenge_id].text}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="paytm-btn-navy"
+                        onClick={() => setActiveTab("approvals")}
+                      >
+                        <BadgeCheck size={14} />
+                        Open Approvals Inbox (Switch to Finance Manager to Approve)
+                      </button>
+                    </>
                   )}
                 </section>
               )}
@@ -888,7 +976,7 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
                       <History size={16} />
                       Recent Passbook Activity
                     </h2>
-                    <div className="paytm-card-sub">Live rows from SQLite `payment_requests`</div>
+                    <div className="paytm-card-sub">Live rows in local simulated payment ledger (localStorage)</div>
                   </div>
                   <button
                     type="button"
@@ -1181,6 +1269,7 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
                   const recipient = String(apr.arguments?.recipient_name ?? apr.arguments?.recipient_id ?? "Vendor");
                   const refText = String(apr.arguments?.reference ?? "");
                   const isSelf = currentEmployee?.employee_id === apr.employee_id;
+                  const isSuper = currentEmployee?.role === "super_admin";
 
                   return (
                     <article
@@ -1215,40 +1304,119 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
                       </div>
 
                       {apr.status === "PENDING" ? (
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                          <button
-                            type="button"
-                            className="paytm-btn-approve"
-                            disabled={submitting}
-                            onClick={() => void handleApprovalDecision(apr.approval_id, "APPROVE")}
-                          >
-                            <CheckCircle2 size={14} />
-                            Approve & Execute
-                          </button>
-                          <button
-                            type="button"
-                            className="paytm-btn-reject"
-                            disabled={submitting}
-                            onClick={() => void handleApprovalDecision(apr.approval_id, "REJECT")}
-                          >
-                            <XCircle size={14} />
-                            Reject
-                          </button>
-                          <button
-                            type="button"
-                            className="paytm-btn-warn"
-                            disabled={submitting}
-                            onClick={() => void handleTamperTest(apr.approval_id)}
-                            title="Simulate post-approval amount/recipient tampering (Scenario E)"
-                          >
-                            <ShieldAlert size={14} />
-                            Tamper Test ($48k)
-                          </button>
-                          {isSelf && (
-                            <span style={{ fontSize: 11.5, color: "#b45309", fontWeight: 600 }}>
-                              Note: You are the requester ({apr.employee_id}); clicking Approve will demonstrate LATCH self-approval block (403).
-                            </span>
-                          )}
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          {(() => {
+                            const ch = passwordChallenges.find((c) => c.linked_approval_id === apr.approval_id);
+                            if (!ch) return null;
+                            return (
+                              <div
+                                style={{
+                                  display: "flex",
+                                  flexWrap: "wrap",
+                                  gap: 8,
+                                  alignItems: "center",
+                                  padding: "8px 10px",
+                                  borderRadius: 10,
+                                  background: "#f8fafc",
+                                  border: "1px solid #cbd5e1",
+                                }}
+                              >
+                                <KeyRound size={14} color="#002970" />
+                                <label htmlFor={`apr-pwd-${ch.challenge_id}`} style={{ fontSize: 12, fontWeight: 600 }}>
+                                  Password Auth ({ch.status}):
+                                </label>
+                                {ch.status !== "VERIFIED" && ch.status !== "LOCKED" && (
+                                  <>
+                                    <input
+                                      id={`apr-pwd-${ch.challenge_id}`}
+                                      type="password"
+                                      className="paytm-input"
+                                      style={{ width: 170, padding: "5px 8px" }}
+                                      value={pwdInputs[ch.challenge_id] ?? ""}
+                                      onChange={(e) =>
+                                        setPwdInputs((p) => ({ ...p, [ch.challenge_id]: e.target.value }))
+                                      }
+                                      placeholder="Enter demo password"
+                                    />
+                                    <button
+                                      type="button"
+                                      className="paytm-btn-navy"
+                                      onClick={() => void handleVerifyChallenge(ch.challenge_id)}
+                                    >
+                                      Authorize
+                                    </button>
+                                  </>
+                                )}
+                                <span
+                                  style={{
+                                    fontSize: 11.5,
+                                    color: ch.status === "VERIFIED" ? "#15803d" : "#475569",
+                                  }}
+                                >
+                                  {pwdFeedback[ch.challenge_id]?.text ??
+                                    (ch.status === "VERIFIED"
+                                      ? "Task password verified — separate Human Approval required below."
+                                      : `Separate user gate before disbursement (${ch.failed_attempts} failed attempts).`)}
+                                </span>
+                              </div>
+                            );
+                          })()}
+
+                          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                            {isSelf && !isSuper && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="paytm-btn-navy"
+                                  onClick={() => void handleSwitchEmployee("employee_002")}
+                                >
+                                  <UserCheck size={14} />
+                                  Switch to Finance Manager
+                                </button>
+                                <button
+                                  type="button"
+                                  className="paytm-btn-navy"
+                                  onClick={() => void handleSwitchEmployee("employee_007")}
+                                >
+                                  <ShieldCheck size={14} />
+                                  Switch to Super Admin
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              className="paytm-btn-approve"
+                              disabled={submitting}
+                              onClick={() => void handleApprovalDecision(apr.approval_id, "APPROVE")}
+                            >
+                              <CheckCircle2 size={14} />
+                              Approve & Execute
+                            </button>
+                            <button
+                              type="button"
+                              className="paytm-btn-reject"
+                              disabled={submitting}
+                              onClick={() => void handleApprovalDecision(apr.approval_id, "REJECT")}
+                            >
+                              <XCircle size={14} />
+                              Reject
+                            </button>
+                            <button
+                              type="button"
+                              className="paytm-btn-warn"
+                              disabled={submitting}
+                              onClick={() => void handleTamperTest(apr.approval_id)}
+                              title="Simulate post-approval amount/recipient tampering (Scenario E)"
+                            >
+                              <ShieldAlert size={14} />
+                              Tamper Test ($48k)
+                            </button>
+                            {isSelf && !isSuper && (
+                              <span style={{ fontSize: 11.5, color: "#b45309", fontWeight: 600 }}>
+                                Note: As requester ({apr.employee_id}), clicking Approve directly demonstrates self-approval block.
+                              </span>
+                            )}
+                          </div>
                         </div>
                       ) : (
                         <div className="paytm-mono" style={{ fontSize: 11.5, color: "#475569" }}>

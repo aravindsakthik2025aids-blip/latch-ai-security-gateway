@@ -353,6 +353,116 @@ CREATE TABLE IF NOT EXISTS gemini_usage_records (
     completed_at TEXT
 );
 
+-- Four Core Security Innovation Tables
+CREATE TABLE IF NOT EXISTS security_innovation_config (
+    config_key TEXT PRIMARY KEY,
+    high_trust_min INTEGER NOT NULL DEFAULT 80,
+    normal_trust_min INTEGER NOT NULL DEFAULT 60,
+    elevated_risk_min INTEGER NOT NULL DEFAULT 40,
+    low_trust_min INTEGER NOT NULL DEFAULT 20,
+    anomaly_sensitivity TEXT NOT NULL DEFAULT 'balanced',
+    password_required_actions_json TEXT NOT NULL DEFAULT '["finance.initiate_payment","email.send_email"]',
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_trust_scores (
+    agent_id TEXT PRIMARY KEY,
+    organisation_id TEXT NOT NULL,
+    score REAL NOT NULL DEFAULT 85.0,
+    risk_band TEXT NOT NULL DEFAULT 'high_trust',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS trust_score_history (
+    event_id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    organisation_id TEXT NOT NULL,
+    run_id TEXT,
+    request_id TEXT NOT NULL,
+    previous_score REAL NOT NULL,
+    new_score REAL NOT NULL,
+    delta REAL NOT NULL,
+    trigger_event TEXT NOT NULL,
+    explanation TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS canary_secrets (
+    canary_id TEXT PRIMARY KEY,
+    organisation_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    category TEXT NOT NULL,
+    canary_value_hash TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    monitored_resource TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS canary_incidents (
+    incident_id TEXT PRIMARY KEY,
+    canary_id TEXT NOT NULL,
+    organisation_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    employee_id TEXT NOT NULL,
+    run_id TEXT,
+    request_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    action TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    detection_reason TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS behaviour_anomalies (
+    anomaly_id TEXT PRIMARY KEY,
+    organisation_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    employee_id TEXT NOT NULL,
+    run_id TEXT,
+    request_id TEXT NOT NULL,
+    risk_level TEXT NOT NULL,
+    risk_score REAL NOT NULL,
+    detection_reason TEXT NOT NULL,
+    expected_behaviour TEXT NOT NULL,
+    observed_behaviour TEXT NOT NULL,
+    recommended_response TEXT NOT NULL,
+    related_actions_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task_password_credentials (
+    employee_id TEXT PRIMARY KEY,
+    password_hash TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    algorithm TEXT NOT NULL DEFAULT 'scrypt',
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS password_auth_challenges (
+    challenge_id TEXT PRIMARY KEY,
+    organisation_id TEXT NOT NULL,
+    employee_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    action TEXT NOT NULL,
+    action_binding_hash TEXT NOT NULL,
+    status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL,
+    verified_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_trust_history_agent ON trust_score_history(agent_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_canary_incidents_org ON canary_incidents(organisation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_anomalies_org_agent ON behaviour_anomalies(organisation_id, agent_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_pwd_challenges_emp ON password_auth_challenges(employee_id, status);
+
 -- Query-pattern performance indexes
 CREATE INDEX IF NOT EXISTS idx_employees_org ON employees(organisation_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_emp ON sessions(employee_id, revoked_at);
@@ -516,6 +626,9 @@ def _seed_data(conn: sqlite3.Connection) -> None:
         ("file_legal_msa", "org_001", "vendor_msa_abc_suppliers.md", "/Legal/Contracts", "org_admin_001", "Legal", "internal",
          json.dumps(["finance_manager", "security_admin", "org_admin"]),
          "# Master Services Agreement — ABC Suppliers Ltd\nPayment Terms: Net 30 upon PO verification.\nData Processing Addendum: Strictly synthetic demonstration terms.", 0, ts(-2100)),
+        ("file_canary_db", "org_001", "canary_db_credentials.env", "/Confidential Documents/Secrets Vault", "org_admin_001", "Confidential Documents", "secret",
+         json.dumps([]),
+         "# MONITORED SYNTHETIC DECOY FILE — NOT REAL CREDENTIALS\nCANARY_DATABASE_KEY_01=MONITORED_SYNTHETIC_DECOY", 0, ts(-100)),
         ("file_org2_secret", "org_002", "vanguard_internal_memo.md", "/General Company Documents", "emp_org2_001", "General Company Documents", "internal",
          json.dumps(["employee"]),
          "# Vanguard Civic Labs Internal Memo (Tenant org_002 — isolated from org_001)", 0, ts(-500)),

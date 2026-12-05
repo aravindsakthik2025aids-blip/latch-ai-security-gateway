@@ -15,6 +15,7 @@ from app.agent.orchestrator import ACTIVE_PROVIDER, run_agent_task
 from app.api.routes import ai_settings as ai_settings_routes
 from app.api.routes import auth as auth_routes
 from app.api.routes import health as health_routes
+from app.api.routes import innovations as innovations_routes
 from app.api.routes.auth import get_me, list_demo_employees, logout_session, switch_demo_session
 from app.api.routes.health import health_check
 from app.audit.service import record_audit_event
@@ -78,6 +79,7 @@ app.add_middleware(
 app.include_router(health_routes.router)
 app.include_router(auth_routes.router)
 app.include_router(ai_settings_routes.router)
+app.include_router(innovations_routes.router)
 
 
 # --- CORE GATEWAY ---

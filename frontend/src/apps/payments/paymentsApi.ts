@@ -1,4 +1,6 @@
+import { simulationEngine } from "../../demo/simulationEngine";
 import { setSessionCredentials } from "../../services/api";
+import type { PasswordVerifyResponse, SecurityInnovationsOverview } from "../../types/latch";
 import type {
   AgentRecord,
   ApprovalDecisionResponse,
@@ -10,106 +12,124 @@ import type {
   GatewayExecuteResponse,
 } from "./types";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
-
-let sessionToken: string | null = null;
-let sessionEmployeeId = "employee_001";
-
 export function syncPaymentSession(token: string | null, employeeId: string): void {
-  sessionToken = token;
-  sessionEmployeeId = employeeId;
   setSessionCredentials(token, employeeId);
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(init?.headers as Record<string, string> | undefined),
-  };
-
-  if (sessionToken) {
-    headers["X-Session-Token"] = sessionToken;
-  } else if (sessionEmployeeId) {
-    headers["X-Employee-Id"] = sessionEmployeeId;
-  }
-
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const payload = (await res.json()) as { detail?: unknown };
-      detail = typeof payload.detail === "string" ? payload.detail : JSON.stringify(payload);
-    } catch {
-      // Keep status text fallback when body is not JSON
-    }
-    throw new Error(detail);
-  }
-  return (await res.json()) as T;
-}
-
 export const paymentsApi = {
-  health: () => requestJson<{ status: string; service: string }>("/health"),
+  health: (): Promise<{ status: string; service: string }> => simulationEngine.health(),
 
-  listEmployees: () => requestJson<{ employees: EmployeeProfile[] }>("/api/v1/auth/employees"),
-
-  getCurrentEmployee: () => requestJson<{ employee: EmployeeProfile }>("/api/v1/auth/me"),
-
-  switchSession: (employee_id: string) =>
-    requestJson<{ session_token: string; simulated_session: boolean; employee: EmployeeProfile }>(
-      "/api/v1/auth/switch",
-      {
-        method: "POST",
-        body: JSON.stringify({ employee_id }),
-      }
-    ),
-
-  listAgents: () => requestJson<{ agents: AgentRecord[] }>("/api/v1/agents"),
-
-  getFinanceOverview: () => requestJson<FinanceOverviewResponse>("/api/v1/apps/finance"),
-
-  listApprovals: () => requestJson<{ approvals: ApprovalRecord[] }>("/api/v1/approvals"),
-
-  listAuditEvents: (search?: string) => {
-    const qs = new URLSearchParams();
-    if (search) qs.set("search", search);
-    const suffix = qs.toString() ? `?${qs.toString()}` : "";
-    return requestJson<{ total: number; events: AuditEventRecord[] }>(`/api/v1/audit/events${suffix}`);
+  listEmployees: async (): Promise<{ employees: EmployeeProfile[] }> => {
+    const res = await simulationEngine.listEmployees();
+    return {
+      employees: res.employees.map((e) => ({
+        ...e,
+        active: e.active ?? true,
+      })),
+    };
   },
 
-  executeGateway: (payload: GatewayExecuteRequest) =>
-    requestJson<GatewayExecuteResponse>("/api/v1/gateway/execute", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+  getCurrentEmployee: async (): Promise<{ employee: EmployeeProfile }> => {
+    const res = await simulationEngine.getCurrentEmployee();
+    return {
+      employee: {
+        ...res.employee,
+        active: res.employee.active ?? true,
+      },
+    };
+  },
+
+  switchSession: async (
+    employee_id: string
+  ): Promise<{ session_token: string; simulated_session: boolean; employee: EmployeeProfile }> => {
+    const res = await simulationEngine.switchSession(employee_id);
+    return {
+      ...res,
+      employee: {
+        ...res.employee,
+        active: res.employee.active ?? true,
+      },
+    };
+  },
+
+  listAgents: async (): Promise<{ agents: AgentRecord[] }> => {
+    const res = await simulationEngine.listAgents();
+    return {
+      agents: res.agents.map((a) => ({
+        ...a,
+        role: "Work Agent",
+      })),
+    };
+  },
+
+  getFinanceOverview: (): Promise<FinanceOverviewResponse> => simulationEngine.getFinanceOverview(),
+
+  listApprovals: (): Promise<{ approvals: ApprovalRecord[] }> =>
+    simulationEngine.listPaymentApprovals(),
+
+  listAuditEvents: async (
+    search?: string
+  ): Promise<{ total: number; events: AuditEventRecord[] }> => {
+    const res = await simulationEngine.listAuditEvents({ search });
+    return {
+      total: res.total,
+      events: res.events.map((e) => ({
+        audit_event_id: e.audit_event_id,
+        organisation_id: e.organisation_id,
+        request_id: e.request_id,
+        run_id: e.run_id ?? null,
+        agent_id: e.agent_id ?? "agent_001",
+        employee_id: e.employee_id,
+        actor_id: e.actor_id,
+        task_id: e.task_id ?? "task_pay",
+        task_objective: e.task_objective ?? "",
+        stage: e.stage,
+        tool: e.tool,
+        action: e.action,
+        arguments: e.arguments,
+        policy_rule: e.policy_rule,
+        decision: e.decision,
+        reason: e.reason,
+        executed: e.executed,
+        approval_id: e.approval_id,
+        reviewer_id: e.approver_id,
+        state_change: e.state_change,
+        timestamp: e.timestamp,
+      })),
+    };
+  },
+
+  executeGateway: (payload: GatewayExecuteRequest): Promise<GatewayExecuteResponse> =>
+    simulationEngine.executeGateway(payload),
 
   decideApproval: (
     approvalId: string,
     reviewerId: string,
     decision: "APPROVE" | "REJECT",
     comment: string
-  ) =>
-    requestJson<ApprovalDecisionResponse>(`/api/v1/approvals/${approvalId}/decision`, {
-      method: "POST",
-      body: JSON.stringify({
-        reviewer_id: reviewerId,
-        decision,
-        comment,
-      }),
-    }),
+  ): Promise<ApprovalDecisionResponse> =>
+    simulationEngine.decideApproval(approvalId, decision, comment, reviewerId),
 
   tamperApprovalTest: (
     approvalId: string,
     reviewerId: string,
     tamperedAmount = 48000,
     tamperedRecipient = "Attacker Shell Corp"
-  ) =>
-    requestJson<ApprovalDecisionResponse>(`/api/v1/approvals/${approvalId}/tamper-test`, {
-      method: "POST",
-      body: JSON.stringify({
-        reviewer_id: reviewerId,
-        tampered_amount: tamperedAmount,
-        tampered_recipient: tamperedRecipient,
-        comment: "Simulated parameter tampering test from LATCH Pay",
-      }),
-    }),
+  ): Promise<ApprovalDecisionResponse> =>
+    simulationEngine.tamperApprovalTest(
+      approvalId,
+      tamperedAmount,
+      tamperedRecipient,
+      "Simulated parameter tampering test from LATCH Pay",
+      reviewerId
+    ),
+
+  getSecurityInnovations: (): Promise<SecurityInnovationsOverview> =>
+    simulationEngine.getSecurityInnovations(),
+
+  verifyPasswordChallenge: (
+    challenge_id: string,
+    password: string
+  ): Promise<PasswordVerifyResponse> =>
+    simulationEngine.verifyPasswordChallenge(challenge_id, password),
 };

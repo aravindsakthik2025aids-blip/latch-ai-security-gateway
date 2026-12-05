@@ -38,6 +38,10 @@ class GatewayExecuteResponse(BaseModel):
     approval_id: str | None = None
     audit_event_id: str
     security_signals: list[str] = Field(default_factory=list)
+    trust_score: float | None = None
+    trust_band: str | None = None
+    anomaly_risk: str | None = None
+    password_challenge_id: str | None = None
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -113,6 +117,38 @@ class AiRuntimeSettingsUpdate(BaseModel):
     monthly_request_limit: int | None = Field(default=None, ge=1, le=1000)
     max_input_tokens: int | None = Field(default=None, ge=256, le=16000)
     max_output_tokens: int | None = Field(default=None, ge=64, le=2000)
+
+
+class TaskPasswordSetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(..., min_length=8, max_length=128)
+
+
+class PasswordChallengeCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str = Field(..., min_length=1, max_length=64)
+    tool: str = Field(..., min_length=1, max_length=64)
+    action: str = Field(..., min_length=1, max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class PasswordChallengeVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    challenge_id: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class SecurityInnovationConfigUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    high_trust_min: int | None = Field(default=None, ge=60, le=95)
+    normal_trust_min: int | None = Field(default=None, ge=40, le=85)
+    elevated_risk_min: int | None = Field(default=None, ge=20, le=65)
+    low_trust_min: int | None = Field(default=None, ge=5, le=45)
+    anomaly_sensitivity: Literal["relaxed", "balanced", "strict"] | None = None
 
 
 class DriveReadRequest(BaseModel):

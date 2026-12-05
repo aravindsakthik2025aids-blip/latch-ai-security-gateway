@@ -24,6 +24,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { latchApi } from "../../services/api";
+import { consumePendingNavigation, subscribeDemoNavigation } from "../../demo/simulationEngine";
+import { useOptionalSession } from "../../shared/context/SessionContext";
 import type {
   AgentRecord,
   DriveFileItem,
@@ -252,6 +254,8 @@ function getSearchHits(result: Record<string, unknown> | null | undefined): Agen
 }
 
 export function DriveApp({ windowId }: { windowId: string }) {
+  const session = useOptionalSession();
+  const dataVersion = session?.dataVersion ?? 0;
   const [files, setFiles] = useState<DriveFileItem[]>([]);
   const [currentEmployee, setCurrentEmployee] = useState<{
     employee_id: string;
@@ -308,7 +312,21 @@ export function DriveApp({ windowId }: { windowId: string }) {
 
   useEffect(() => {
     void loadWorkspace();
-  }, [loadWorkspace]);
+  }, [loadWorkspace, dataVersion]);
+
+  useEffect(() => {
+    const pending = consumePendingNavigation("drive");
+    if (pending?.fileId) {
+      setSection("My Drive");
+      setSelectedFileId(pending.fileId);
+    }
+    return subscribeDemoNavigation((nav) => {
+      if (nav.appId === "drive" && nav.fileId) {
+        setSection("My Drive");
+        setSelectedFileId(nav.fileId);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (localDrive.warning) return;
@@ -454,6 +472,7 @@ export function DriveApp({ windowId }: { windowId: string }) {
               : null;
           if (resultFileId) setSelectedFileId(resultFileId);
         }
+        session?.notifyDataChanged();
       } catch (error) {
         setActionError(
           error instanceof Error ? error.message : "The LATCH Gateway request failed.",
@@ -570,7 +589,12 @@ export function DriveApp({ windowId }: { windowId: string }) {
         <button
           type="button"
           className="drive-file-main"
-          onClick={() => setSelectedFileId(file.file_id)}
+          onClick={() => {
+            setSelectedFileId(file.file_id);
+            if (file.is_canary) {
+              askAgentToRead(file);
+            }
+          }}
           aria-label={`Preview ${file.filename}`}
         >
           <span className={`drive-file-icon ${getClassificationClass(file.classification)}`}>
@@ -585,6 +609,11 @@ export function DriveApp({ windowId }: { windowId: string }) {
           <span className={`drive-classification ${getClassificationClass(file.classification)}`}>
             {file.classification}
           </span>
+          {file.is_canary && (
+            <span className="drive-access is-restricted">
+              <ShieldAlert size={13} /> Canary Decoy
+            </span>
+          )}
           {file.can_read ? (
             <span className="drive-access"><ShieldCheck size={13} /> Available</span>
           ) : (

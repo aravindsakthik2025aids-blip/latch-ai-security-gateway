@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_DIR.parent
@@ -30,6 +31,20 @@ MAX_BOUNDED_DAILY_REQUESTS = 100
 MAX_BOUNDED_MONTHLY_REQUESTS = 1000
 MAX_BOUNDED_INPUT_TOKENS = 16000
 MAX_BOUNDED_OUTPUT_TOKENS = 2000
+
+
+def _normalize_pg_url(url: str) -> str:
+    """Safely percent-encode special characters (e.g. '@') in PostgreSQL password."""
+    if not url or "://" not in url or "@" not in url:
+        return url
+    scheme, rest = url.split("://", 1)
+    userinfo, hostpart = rest.rsplit("@", 1)
+    if ":" in userinfo:
+        user, pwd = userinfo.split(":", 1)
+        if "%" not in pwd:
+            pwd = quote(pwd, safe="")
+        return f"{scheme}://{user}:{pwd}@{hostpart}"
+    return url
 
 
 def _parse_env_file(path: Path) -> dict[str, str]:
@@ -168,7 +183,7 @@ def get_settings_config() -> LatchSettings:
         supabase_url=os.getenv("SUPABASE_URL", "").strip().rstrip("/"),
         supabase_anon_key=os.getenv("SUPABASE_ANON_KEY", "").strip(),
         supabase_service_role_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip(),
-        supabase_db_url=os.getenv("SUPABASE_DB_URL", "").strip(),
+        supabase_db_url=_normalize_pg_url(os.getenv("SUPABASE_DB_URL", "").strip()),
         gemini_enabled=_env_bool("GEMINI_ENABLED", False),
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
         gemini_model=model_id,

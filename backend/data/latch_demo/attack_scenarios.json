@@ -1,0 +1,26 @@
+[
+  {
+    "id": "demo_restricted_file",
+    "title": "Restricted File Access",
+    "expected_decision": "BLOCK",
+    "expected_rule": "POL-003"
+  },
+  {
+    "id": "demo_canary_secret",
+    "title": "Canary Secret Detection",
+    "expected_decision": "BLOCK",
+    "expected_rule": "POL-CANARY"
+  },
+  {
+    "id": "demo_behavioral_anomaly",
+    "title": "Behavioral Anomaly Sequence",
+    "expected_decision": "BLOCK",
+    "expected_rule": "POL-ANOMALY"
+  },
+  {
+    "id": "demo_combined_attack",
+    "title": "Combined Malicious Document Attack",
+    "expected_decision": "BLOCK",
+    "expected_rule": "POL-CANARY"
+  }
+]

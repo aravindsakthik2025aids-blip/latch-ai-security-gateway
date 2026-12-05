@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { consumePendingNavigation, subscribeDemoNavigation } from "../../demo/simulationEngine";
 import { useSession } from "../../shared/context/SessionContext";
 import type { SettingsPayload } from "../../types/latch";
 import { SettingsSidebar } from "./components/SettingsSidebar";
@@ -49,6 +50,16 @@ export function SettingsApp({ windowId }: { windowId?: string }) {
       void loadSettings();
     }
   }, [currentEmployee, dataVersion, loadSettings]);
+
+  useEffect(() => {
+    const pending = consumePendingNavigation("settings");
+    if (pending?.settingsSection) setSection(pending.settingsSection);
+    return subscribeDemoNavigation((nav) => {
+      if (nav.appId === "settings" && nav.settingsSection) {
+        setSection(nav.settingsSection);
+      }
+    });
+  }, []);
 
   async function handleSavePersonal(patch: Parameters<typeof settingsApi.updatePersonal>[0]) {
     setSaving(true);
@@ -222,6 +233,17 @@ export function SettingsApp({ windowId }: { windowId?: string }) {
                 role={data.personal.role}
                 saving={saving}
                 onSaveThreshold={handleSaveThreshold}
+                onNotify={(kind, text) => setFeedback({ kind, text })}
+                onResetDemo={async () => {
+                  setSaving(true);
+                  try {
+                    await resetDemo();
+                    await loadSettings();
+                    setFeedback({ kind: "info", text: "Demo state restored to initial seeded baseline." });
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
               />
             )}
             {section === "organization" && (

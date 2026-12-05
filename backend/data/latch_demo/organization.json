@@ -1,0 +1,10 @@
+{
+  "data_classification": "DEMO_DATA",
+  "organisation_id": "org_001",
+  "name": "Northstar Meridian Technologies (Demo)",
+  "primary_domain": "northstar.local",
+  "currency": "USD",
+  "approval_threshold_usd": 500.0,
+  "max_automated_payment_usd": 50000.0,
+  "timezone": "UTC"
+}

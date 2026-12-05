@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Bell, LayoutGrid, Layers, RotateCcw, Settings, ShieldCheck, Users } from "lucide-react";
+import { Bell, LayoutGrid, Layers, RotateCcw, Settings, ShieldCheck, Sparkles, Users } from "lucide-react";
+import { navigateToDemoTarget } from "../../demo/simulationEngine";
+import { latchApi } from "../../services/api";
 import { useSession } from "../../shared/context/SessionContext";
 import { useWindowManager } from "../context/WindowManagerContext";
 import { getAppManifest } from "../registry/appRegistry";
@@ -11,6 +13,7 @@ interface TaskbarProps {
   onTogglePeoplePanel: () => void;
   notificationsOpen: boolean;
   onToggleNotifications: () => void;
+  onToggleScenarios?: () => void;
 }
 
 export function Taskbar({
@@ -19,6 +22,7 @@ export function Taskbar({
   onTogglePeoplePanel,
   notificationsOpen,
   onToggleNotifications,
+  onToggleScenarios,
 }: TaskbarProps) {
   const {
     windows,
@@ -30,14 +34,34 @@ export function Taskbar({
     minimizeWindow,
   } = useWindowManager();
 
-  const { currentEmployee, backendHealthy, showTaskbarClock, resetDemo } = useSession();
+  const { currentEmployee, backendHealthy, showTaskbarClock, resetDemo, dataVersion } = useSession();
 
   const [now, setNow] = useState(() => new Date());
+  const [trustScore, setTrustScore] = useState(88);
+  const [canaryCount, setCanaryCount] = useState(0);
+  const [anomalyCount, setAnomalyCount] = useState(0);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const req = latchApi.getSecurityInnovations?.();
+    if (!req) return;
+    void req
+      .then((res) => {
+        if (!active || !res) return;
+        if (res.trust_scores?.[0]) setTrustScore(res.trust_scores[0].score);
+        setCanaryCount(res.canary_incidents?.length ?? 0);
+        setAnomalyCount(res.anomalies?.length ?? 0);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [dataVersion]);
 
   const clock = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const dateLabel = now.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
@@ -192,8 +216,16 @@ export function Taskbar({
             <div className="dock-notif-row">
               <span>Security Gateway</span>
               <span className={`badge ${backendHealthy ? "badge-allow" : "badge-block"}`}>
-                {backendHealthy ? "Online" : "Offline"}
+                {backendHealthy ? "Simulated Live" : "Offline"}
               </span>
+            </div>
+            <div className="dock-notif-row">
+              <span>Dynamic Trust Score</span>
+              <span className="mono">{trustScore}/100</span>
+            </div>
+            <div className="dock-notif-row">
+              <span>Canary / Anomaly Alerts</span>
+              <span className="mono">{canaryCount} / {anomalyCount}</span>
             </div>
             <div className="dock-notif-row">
               <span>Active Session</span>
@@ -204,17 +236,34 @@ export function Taskbar({
               <span className="mono">{windows.length}</span>
             </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ width: "100%", justifyContent: "center" }}
-            onClick={() => {
-              onToggleNotifications();
-              openApp("latch-security");
-            }}
-          >
-            Open LATCH Security Center
-          </button>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: "100%", justifyContent: "center" }}
+              onClick={() => {
+                onToggleNotifications();
+                openApp("latch-security");
+                navigateToDemoTarget({ appId: "latch-security", securityTab: "innovations" });
+              }}
+            >
+              Open LATCH Security Center
+            </button>
+            {onToggleScenarios && (
+              <button
+                type="button"
+                className="btn"
+                style={{ width: "100%", justifyContent: "center" }}
+                onClick={() => {
+                  onToggleNotifications();
+                  onToggleScenarios();
+                }}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>Launch 6 Demo Scenarios</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
     </footer>

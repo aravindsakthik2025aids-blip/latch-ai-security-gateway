@@ -1,0 +1,13 @@
+[
+  {
+    "data_classification": "DEMO_DATA",
+    "employee_id": "emp_fin_001",
+    "organisation_id": "org_001",
+    "name": "Demo Finance Manager",
+    "email": "finance.manager@northstar.local",
+    "department": "Finance",
+    "job_title": "Finance Manager",
+    "role": "finance_manager",
+    "active": true
+  }
+]

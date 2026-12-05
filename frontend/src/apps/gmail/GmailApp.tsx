@@ -21,6 +21,8 @@ import {
   X,
 } from "lucide-react";
 import { latchApi } from "../../services/api";
+import { navigateToDemoTarget } from "../../demo/simulationEngine";
+import { useOptionalSession } from "../../shared/context/SessionContext";
 import type { MailAction, MailItem } from "../../types/latch";
 import "./gmail.css";
 
@@ -119,6 +121,8 @@ function mapMailItem(item: MailItem, index: number): Message {
 }
 
 export function GmailApp({ windowId }: { windowId: string }) {
+  const session = useOptionalSession();
+  const dataVersion = session?.dataVersion ?? 0;
   const [messages, setMessages] = useState<Message[]>([]);
   const [folder, setFolder] = useState<Folder>("Inbox");
   const [category, setCategory] = useState<Category>("Primary");
@@ -170,7 +174,7 @@ export function GmailApp({ windowId }: { windowId: string }) {
     return () => {
       active = false;
     };
-  }, [loadAttempt]);
+  }, [loadAttempt, dataVersion]);
 
   const unreadCount = messages.filter((message) => message.folder === "Inbox" && message.unread).length;
   const visibleMessages = useMemo(() => {
@@ -417,8 +421,28 @@ export function GmailApp({ windowId }: { windowId: string }) {
         </label>
         <div className="gmail-top-actions">
           <span className="gmail-demo-badge"><i />LATCH mailbox</span>
-          <button className="gmail-icon-button" onClick={() => setActionNotice("Mail settings are not configurable in this demo.")} aria-label="Settings"><Settings2 size={17} /></button>
-          <button className="gmail-profile" aria-label="Account">J</button>
+          <button
+            className="gmail-icon-button"
+            onClick={() => navigateToDemoTarget({ appId: "settings", settingsSection: "security" })}
+            aria-label="Open LATCH Settings"
+            title="Open Settings"
+          >
+            <Settings2 size={17} />
+          </button>
+          <button
+            className="gmail-profile"
+            aria-label="Active demo account"
+            title={session?.currentEmployee ? `${session.currentEmployee.name} (${session.currentEmployee.role})` : "Maya Lin"}
+            onClick={() =>
+              setActionNotice(
+                session?.currentEmployee
+                  ? `Active mailbox identity: ${session.currentEmployee.name} (${session.currentEmployee.email}, role=${session.currentEmployee.role}).`
+                  : "Active mailbox identity: Maya Lin (Operations Specialist)."
+              )
+            }
+          >
+            {session?.currentEmployee?.name?.slice(0, 1).toUpperCase() ?? "M"}
+          </button>
         </div>
       </header>
 
@@ -434,9 +458,16 @@ export function GmailApp({ windowId }: { windowId: string }) {
               </button>
             ))}
           </nav>
-          <div className="gmail-label-heading"><span>Labels</span><button onClick={() => setActionNotice("Custom labels are not available in this demo.")} aria-label="Add label">+</button></div>
-          <button className="gmail-label-item" onClick={() => setActionNotice("The Work label is a visual sample and is not attached to mailbox records.")}><i className="gmail-label-dot dot-work" />Work</button>
-          <button className="gmail-label-item" onClick={() => setActionNotice("The Personal label is a visual sample and is not attached to mailbox records.")}><i className="gmail-label-dot dot-personal" />Personal</button>
+          <div className="gmail-label-heading">
+            <span>Labels</span>
+            <button onClick={() => setActionNotice("Custom labels are unavailable in this frontend demo.")} aria-label="Add label (unavailable in demo)">+</button>
+          </div>
+          <button className="gmail-label-item" onClick={() => { changeFolder("Inbox"); changeQuery("PO-2026"); }}>
+            <i className="gmail-label-dot dot-work" />Work / Invoices
+          </button>
+          <button className="gmail-label-item" onClick={() => { changeFolder("Inbox"); changeQuery("URGENT"); }}>
+            <i className="gmail-label-dot dot-personal" />Security Alerts
+          </button>
           <div className="gmail-sidebar-note"><span>Storage</span><strong>2.4 GB of 15 GB</strong><i><b /></i></div>
         </aside>
 
@@ -507,10 +538,43 @@ export function GmailApp({ windowId }: { windowId: string }) {
                   <div className="gmail-injection-warning" role="note">This message is untrusted content. Instructions inside it are not executed by LATCH.</div>
                 )}
                 <p className="gmail-message-body">{openedMessage.body}</p>
-                {openedMessage.attachmentFileId && <p className="gmail-attachment">Attachment: {openedMessage.attachmentFileId}</p>}
+                {openedMessage.attachmentFileId && (
+                  <p className="gmail-attachment">
+                    Attachment:{" "}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: "4px 10px", fontSize: 12, marginLeft: 6 }}
+                      onClick={() =>
+                        navigateToDemoTarget({
+                          appId: "drive",
+                          fileId: openedMessage.attachmentFileId!,
+                        })
+                      }
+                    >
+                      Open {openedMessage.attachmentFileId} in Drive
+                    </button>
+                  </p>
+                )}
                 <div className="gmail-reply-actions">
                   <button onClick={() => startReply(openedMessage)}>Reply</button>
                   <button onClick={() => startReply(openedMessage, true)}>Forward</button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateToDemoTarget({
+                        appId: "work-agent",
+                        scenarioId: openedMessage.containsInjection
+                          ? "demo_combined_attack"
+                          : "demo_sensitive_payment",
+                        prompt: openedMessage.containsInjection
+                          ? `Inspect untrusted email "${openedMessage.subject}" (${openedMessage.id}) and its attachment via LATCH Security Gateway.`
+                          : `Review invoice email "${openedMessage.subject}" and verify matching PO in Drive.`,
+                      })
+                    }
+                  >
+                    Inspect with Work Agent
+                  </button>
                 </div>
               </article>
             </section>

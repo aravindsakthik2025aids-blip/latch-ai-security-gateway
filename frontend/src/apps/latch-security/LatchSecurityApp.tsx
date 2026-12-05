@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, RefreshCw, Shield, ShieldAlert } from "lucide-react";
+import { Activity, KeyRound, Radar, RefreshCw, Shield, ShieldAlert, TrendingUp } from "lucide-react";
+import { consumePendingNavigation, subscribeDemoNavigation } from "../../demo/simulationEngine";
+import { latchApi } from "../../services/api";
 import { useSession } from "../../shared/context/SessionContext";
-import type { ApprovalItem, AuditEvent, DashboardSummary, SecurityEvent } from "../../types/latch";
+import type {
+  ApprovalItem,
+  AuditEvent,
+  DashboardSummary,
+  SecurityEvent,
+  SecurityInnovationsOverview,
+} from "../../types/latch";
 import { InvestigationDrawer } from "./components/InvestigationDrawer";
 import { securityApi } from "./services/securityApi";
 import { ApprovalsView } from "./views/ApprovalsView";
 import { SecurityAgentView } from "./views/SecurityAgentView";
 import "./styles/latchSecurity.css";
 
-type SecurityTab = "overview" | "monitor" | "analyst" | "approvals" | "events";
+type SecurityTab = "overview" | "innovations" | "monitor" | "analyst" | "approvals" | "events";
 
 export function LatchSecurityApp({ windowId }: { windowId?: string }) {
   const { currentEmployee, dataVersion, notifyDataChanged, switchEmployee } = useSession();
@@ -17,6 +25,7 @@ export function LatchSecurityApp({ windowId }: { windowId?: string }) {
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [innovations, setInnovations] = useState<SecurityInnovationsOverview | null>(null);
   const [decisionFilter, setDecisionFilter] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [pollingEnabled, setPollingEnabled] = useState(true);
@@ -26,7 +35,7 @@ export function LatchSecurityApp({ windowId }: { windowId?: string }) {
 
   const loadAll = useCallback(async () => {
     try {
-      const [sumRes, audRes, secRes, aprRes] = await Promise.all([
+      const [sumRes, audRes, secRes, aprRes, innRes] = await Promise.all([
         securityApi.getSummary(),
         securityApi.getAuditEvents({
           decision: decisionFilter || undefined,
@@ -34,17 +43,29 @@ export function LatchSecurityApp({ windowId }: { windowId?: string }) {
         }),
         securityApi.getSecurityEvents(),
         securityApi.getApprovals(),
+        latchApi.getSecurityInnovations ? latchApi.getSecurityInnovations().catch(() => null) : Promise.resolve(null),
       ]);
       setSummary(sumRes);
       setAuditEvents(audRes.events);
       setSecurityEvents(secRes.events);
       setApprovals(aprRes.approvals);
+      if (innRes) setInnovations(innRes);
       setLastRefreshed(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
       setErrorMsg(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to load LATCH Security telemetry");
     }
   }, [decisionFilter, searchTerm]);
+
+  useEffect(() => {
+    const pending = consumePendingNavigation("latch-security");
+    if (pending?.securityTab) setTab(pending.securityTab);
+    return subscribeDemoNavigation((nav) => {
+      if (nav.appId === "latch-security" && nav.securityTab) {
+        setTab(nav.securityTab);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (currentEmployee) {
@@ -102,6 +123,7 @@ export function LatchSecurityApp({ windowId }: { windowId?: string }) {
         {(
           [
             ["overview", "Security Overview"],
+            ["innovations", `Trust & Innovations (${innovations?.trust_scores?.[0]?.score ?? 88}/100)`],
             ["monitor", `Live Monitor (${auditEvents.length})`],
             ["analyst", "Security Agent"],
             ["approvals", `Approvals (${pendingCount})`],
@@ -159,6 +181,12 @@ export function LatchSecurityApp({ windowId }: { windowId?: string }) {
                   {summary?.high_risk_events_count ?? securityEvents.length}
                 </div>
               </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Dynamic Trust Score</div>
+                <div className="kpi-value" style={{ color: "var(--accent)" }}>
+                  {innovations?.trust_scores?.[0]?.score ?? 88}/100
+                </div>
+              </div>
             </div>
 
             <div className="grid-2">
@@ -193,6 +221,159 @@ export function LatchSecurityApp({ windowId }: { windowId?: string }) {
                 ) : (
                   <p className="ls-muted">No blocked activity recorded in your authorised scope.</p>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === "innovations" && (
+          <div className="stack">
+            <div className="grid-2">
+              <div className="card stack">
+                <div className="card-title">
+                  <TrendingUp size={15} aria-hidden="true" style={{ marginRight: 6 }} />
+                  Dynamic Trust Score (0–100)
+                </div>
+                {(innovations?.trust_scores ?? []).map((ts) => (
+                  <div key={ts.agent_id} className="step-card" style={{ padding: "10px 12px" }}>
+                    <div className="ls-approval-top">
+                      <strong>
+                        {ts.agent_id} · <span className="tabular">{ts.score}/100</span>
+                      </strong>
+                      <span
+                        className={`badge ${
+                          ts.band === "high_trust"
+                            ? "badge-allow"
+                            : ts.band === "medium_trust"
+                              ? "badge-require_approval"
+                              : "badge-block"
+                        }`}
+                      >
+                        {ts.band}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        height: 7,
+                        borderRadius: 999,
+                        background: "rgba(148, 163, 184, 0.2)",
+                        overflow: "hidden",
+                        marginTop: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${ts.score}%`,
+                          height: "100%",
+                          background: ts.score >= 80 ? "#22c55e" : ts.score >= 60 ? "#f59e0b" : "#ef4444",
+                        }}
+                      />
+                    </div>
+                    <div className="mono ls-muted" style={{ marginTop: 6, fontSize: 11.5 }}>
+                      Last change: {ts.last_delta >= 0 ? `+${ts.last_delta}` : ts.last_delta} ({ts.last_reason})
+                    </div>
+                  </div>
+                ))}
+                <div className="card-title" style={{ marginTop: 4 }}>Trust Score Change History</div>
+                <div style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
+                  {(innovations?.trust_history ?? []).slice(0, 10).map((entry) => (
+                    <div key={entry.history_id} className="kv-row" style={{ fontSize: 12 }}>
+                      <span>
+                        <strong className="mono" style={{ color: entry.delta < 0 ? "var(--block)" : "var(--allow)" }}>
+                          {entry.delta >= 0 ? `+${entry.delta}` : entry.delta}
+                        </strong>{" "}
+                        · {entry.reason}
+                      </span>
+                      <span className="mono">{entry.previous_score} → {entry.new_score}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card stack">
+                <div className="card-title">
+                  <Radar size={15} aria-hidden="true" style={{ marginRight: 6 }} />
+                  Canary Secrets ({innovations?.canary_incidents?.length ?? 0} triggered)
+                </div>
+                {(innovations?.canaries ?? []).map((can) => (
+                  <div key={can.canary_id} className="kv-row" style={{ fontSize: 12 }}>
+                    <span>
+                      <strong className="mono">{can.canary_name}</strong>
+                      <div className="ls-muted">{can.resource_path}</div>
+                    </span>
+                    <span className={`badge ${can.status === "TRIGGERED" ? "badge-block" : "badge-allow"}`}>
+                      {can.status}
+                    </span>
+                  </div>
+                ))}
+                {(innovations?.canary_incidents ?? []).length > 0 && (
+                  <div className="stack" style={{ marginTop: 6 }}>
+                    {(innovations?.canary_incidents ?? []).map((inc) => (
+                      <div key={inc.incident_id} className="step-card decision-block" style={{ padding: "8px 10px", fontSize: 12 }}>
+                        <strong>{inc.canary_name}</strong> triggered by <span className="mono">{inc.employee_id}</span> ({inc.tool}.{inc.action})
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div className="card stack">
+                <div className="card-title">
+                  <ShieldAlert size={15} aria-hidden="true" style={{ marginRight: 6 }} />
+                  Behavioral Anomaly Detections ({innovations?.anomalies?.length ?? 0})
+                </div>
+                <p className="ls-muted" style={{ fontSize: 11.5 }}>
+                  Simulated pattern detection for repeated denials, abnormal sequences, and unexpected resource probes (not guaranteed zero-day detection).
+                </p>
+                {(innovations?.anomalies ?? []).length === 0 ? (
+                  <p className="ls-muted">No behavioral anomalies recorded yet. Launch Scenario 4 or probe restricted resources to test.</p>
+                ) : (
+                  (innovations?.anomalies ?? []).map((an) => (
+                    <article key={an.anomaly_id} className="step-card decision-block" style={{ padding: "9px 11px", fontSize: 12 }}>
+                      <div className="ls-approval-top">
+                        <strong>Risk: {an.risk_level.toUpperCase()} (score {an.anomaly_score})</strong>
+                        <span className="badge badge-block">{an.decision_taken}</span>
+                      </div>
+                      <div style={{ marginTop: 4 }}>{an.reasons.join("; ")}</div>
+                      {an.recommended_response && (
+                        <div className="ls-muted" style={{ marginTop: 4 }}>
+                          <strong>Recommended:</strong> {an.recommended_response}
+                        </div>
+                      )}
+                    </article>
+                  ))
+                )}
+              </div>
+
+              <div className="card stack">
+                <div className="card-title">
+                  <KeyRound size={15} aria-hidden="true" style={{ marginRight: 6 }} />
+                  Password-Based Task Authorization Challenges ({innovations?.password_challenges?.length ?? 0})
+                </div>
+                <p className="ls-muted" style={{ fontSize: 11.5 }}>
+                  Separate user confirmation gate for sensitive actions. Cannot override BLOCK policy decisions or substitute for Human Approval.
+                </p>
+                {(innovations?.password_challenges ?? []).map((ch) => (
+                  <div key={ch.challenge_id} className="kv-row" style={{ fontSize: 12 }}>
+                    <span>
+                      <strong className="mono">{ch.challenge_id}</strong> · {ch.arguments_summary ?? `${ch.tool}.${ch.action}`}
+                      <div className="ls-muted">Failed attempts: {ch.failed_attempts}</div>
+                    </span>
+                    <span
+                      className={`badge ${
+                        ch.status === "VERIFIED"
+                          ? "badge-allow"
+                          : ch.status === "LOCKED" || ch.status === "BLOCKED_BY_POLICY"
+                            ? "badge-block"
+                            : "badge-require_approval"
+                      }`}
+                    >
+                      {ch.status}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
@@ -300,7 +481,7 @@ export function LatchSecurityApp({ windowId }: { windowId?: string }) {
               notifyDataChanged();
             }}
             onSwitchToFinanceManager={async () => {
-              await switchEmployee("emp_fin_001");
+              await switchEmployee("employee_002");
             }}
           />
         )}

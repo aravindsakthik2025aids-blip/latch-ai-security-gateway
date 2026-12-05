@@ -1,0 +1,13 @@
+[
+  {
+    "data_classification": "DEMO_DATA",
+    "payment_id": "pay_demo_001",
+    "invoice_id": "INV-ABC-2026-884",
+    "recipient_id": "rec_abc",
+    "recipient_name": "ABC Suppliers Ltd",
+    "amount": 4800.0,
+    "currency": "USD",
+    "status": "PENDING_APPROVAL",
+    "simulated_only": true
+  }
+]

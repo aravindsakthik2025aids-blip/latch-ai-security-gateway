@@ -1,0 +1,16 @@
+[
+  {
+    "data_classification": "DEMO_DATA",
+    "record_id": "db_emp_eng_001",
+    "table_name": "employees",
+    "classification": "internal",
+    "summary": "Engineering employee directory record"
+  },
+  {
+    "data_classification": "DEMO_DATA",
+    "record_id": "db_hr_sal_001",
+    "table_name": "hr_salary_records",
+    "classification": "restricted",
+    "summary": "Confidential HR salary table record"
+  }
+]

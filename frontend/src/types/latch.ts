@@ -30,6 +30,10 @@ export interface AgentStepResult {
   audit_event_id: string;
   execution_result?: Record<string, unknown> | null;
   security_signals: string[];
+  trust_score?: number | null;
+  trust_band?: string | null;
+  anomaly_risk?: string | null;
+  password_challenge_id?: string | null;
 }
 
 export interface AgentRun {
@@ -71,6 +75,10 @@ export interface GatewayExecuteResponse {
   approval_id?: string | null;
   audit_event_id: string;
   security_signals: string[];
+  trust_score?: number | null;
+  trust_band?: string | null;
+  anomaly_risk?: string | null;
+  password_challenge_id?: string | null;
 }
 
 export interface ApprovalItem {
@@ -337,6 +345,10 @@ export interface MailActionResult {
   approval_id: string | null;
   audit_event_id: string;
   security_signals: string[];
+  trust_score?: number | null;
+  trust_band?: string | null;
+  anomaly_risk?: string | null;
+  password_challenge_id?: string | null;
 }
 
 export interface MailSendResult {
@@ -370,6 +382,7 @@ export interface DriveFileItem {
   can_read: boolean;
   content: string;
   contains_injection: boolean;
+  is_canary?: boolean;
   updated_at: string;
 }
 
@@ -411,6 +424,7 @@ export interface DatabaseRecordItem {
   data: Record<string, unknown>;
   redacted_fields: RedactedFieldInfo[];
   contains_injection?: boolean;
+  is_canary?: boolean;
 }
 
 export interface DatabaseGatewaySearchResponse {
@@ -594,3 +608,120 @@ export type AppId =
   | "kb"
   | "browser"
   | "dev";
+
+export interface DemoDatasetSummary {
+  data_classification: string;
+  dataset_dir: string;
+  total_files: number;
+  missing_files: string[];
+  record_counts: Record<string, number>;
+  organization: Record<string, unknown>;
+  demo_user: Record<string, unknown>;
+  demo_workflows: Array<{
+    scenario_id: string;
+    title: string;
+    prompt?: string;
+    expected_decision?: string;
+    expected_innovations?: string[];
+  }>;
+}
+
+export interface AgentTrustRecord {
+  agent_id: string;
+  score: number;
+  band: "high_trust" | "medium_trust" | "low_trust" | "restricted" | string;
+  last_delta: number;
+  last_reason: string;
+  updated_at: string;
+}
+
+export interface TrustHistoryEntry {
+  history_id: string;
+  agent_id: string;
+  request_id?: string | null;
+  delta: number;
+  previous_score: number;
+  new_score: number;
+  band: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface CanarySecretRecord {
+  canary_id: string;
+  canary_name: string;
+  canary_type: string;
+  resource_path: string;
+  severity: string;
+  status: string;
+}
+
+export interface CanaryIncidentRecord {
+  incident_id: string;
+  canary_id: string;
+  canary_name: string;
+  agent_id: string;
+  employee_id: string;
+  tool: string;
+  action: string;
+  severity: string;
+  detected_at: string;
+}
+
+export interface BehaviourAnomalyRecord {
+  anomaly_id: string;
+  agent_id: string;
+  employee_id: string;
+  tool: string;
+  action: string;
+  risk_level: string;
+  anomaly_score: number;
+  reasons: string[];
+  recommended_response?: string;
+  decision_taken: string;
+  detected_at: string;
+}
+
+export interface PasswordChallengeSummary {
+  challenge_id: string;
+  agent_id: string;
+  employee_id: string;
+  tool: string;
+  action: string;
+  status: string;
+  failed_attempts: number;
+  linked_approval_id?: string | null;
+  arguments_summary?: string;
+  blocked_by_policy?: boolean;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface SecurityInnovationsOverview {
+  scope: string;
+  trust_scores: AgentTrustRecord[];
+  trust_history: TrustHistoryEntry[];
+  canaries: CanarySecretRecord[];
+  canary_incidents: CanaryIncidentRecord[];
+  anomalies: BehaviourAnomalyRecord[];
+  password_challenges: PasswordChallengeSummary[];
+  password_configured: boolean;
+  config: {
+    anomaly_sensitivity: string;
+    high_trust_min: number;
+    medium_trust_min: number;
+    low_trust_min: number;
+    max_password_attempts: number;
+    challenge_ttl_seconds: number;
+    updated_at?: string;
+  };
+  demo_workflows: Array<Record<string, unknown>>;
+}
+
+export interface PasswordVerifyResponse {
+  verified: boolean;
+  status: string;
+  reason?: string;
+  failed_attempts?: number;
+  verified_at?: string;
+}

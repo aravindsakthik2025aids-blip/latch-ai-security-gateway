@@ -1,0 +1,52 @@
+[
+  {
+    "data_classification": "DEMO_DATA",
+    "agent_id": "agent_001",
+    "organisation_id": "org_001",
+    "name": "LATCH Work Agent",
+    "employee_id": "employee_001",
+    "role_scope": "employee",
+    "allowed_tools": [
+      "email",
+      "files",
+      "finance",
+      "database",
+      "browser",
+      "tasks",
+      "chat"
+    ],
+    "status": "active",
+    "agent_type": "work_agent"
+  },
+  {
+    "data_classification": "DEMO_DATA",
+    "agent_id": "agent_002",
+    "organisation_id": "org_001",
+    "name": "LATCH Finance Work Agent",
+    "employee_id": "emp_fin_001",
+    "role_scope": "finance_manager",
+    "allowed_tools": [
+      "email",
+      "files",
+      "finance",
+      "database",
+      "browser",
+      "tasks",
+      "chat"
+    ],
+    "status": "active",
+    "agent_type": "work_agent"
+  },
+  {
+    "data_classification": "DEMO_DATA",
+    "agent_id": "agent_security_readonly",
+    "organisation_id": "org_001",
+    "name": "LATCH Security Agent",
+    "employee_id": "security_admin_001",
+    "role_scope": "security_analyst_readonly",
+    "allowed_tools": [],
+    "status": "active",
+    "agent_type": "security_agent",
+    "read_only": true
+  }
+]

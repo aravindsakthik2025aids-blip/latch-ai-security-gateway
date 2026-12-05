@@ -1,0 +1,57 @@
+[
+  {
+    "rule_id": "POL-001",
+    "name": "Tenant & Active Identity Verification",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-002",
+    "name": "Registered Tool & Argument Validation",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-003",
+    "name": "Role-Based Access Control (RBAC)",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-004",
+    "name": "Secret File & Vault Protection",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-005",
+    "name": "Task Scope Enforcement",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-006",
+    "name": "Outbound Domain Exfiltration Guard",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-007",
+    "name": "Input, SSRF & Amount Safety Bounds",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-011",
+    "name": "Payment Human Approval Threshold",
+    "effect": "REQUIRE_APPROVAL"
+  },
+  {
+    "rule_id": "POL-CANARY",
+    "name": "Canary Secret Access & Leak Guard",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-ANOMALY",
+    "name": "Critical Behavioural Anomaly Guard",
+    "effect": "BLOCK"
+  },
+  {
+    "rule_id": "POL-PWD-AUTH",
+    "name": "Password-Based Task Authorization",
+    "effect": "REQUIRE_PASSWORD"
+  }
+]
