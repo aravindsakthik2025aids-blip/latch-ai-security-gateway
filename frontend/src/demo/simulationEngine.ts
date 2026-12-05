@@ -84,7 +84,10 @@ function loadState(): DemoSimulationState {
     const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<DemoSimulationState>;
-      if (parsed && typeof parsed === "object" && parsed.version === 1 && Array.isArray(parsed.employees)) {
+      const hasSuperAdmin =
+        Array.isArray(parsed?.employees) &&
+        parsed.employees.some((e) => e.employee_id === "employee_007");
+      if (parsed && typeof parsed === "object" && parsed.version === 2 && hasSuperAdmin) {
         memoryState = parsed as DemoSimulationState;
         return memoryState;
       }
@@ -1326,6 +1329,65 @@ function evaluateGatewayInternal(
       const invoiceId = args.invoice_id ? String(args.invoice_id) : null;
       const reference = String(args.reference ?? "Vendor Payment");
 
+      if (isSuperAdmin(emp)) {
+        if (!Number.isFinite(amount) || amount <= 0) {
+          throw new Error("Enter a positive payment amount.");
+        }
+        const txnId = `TXN-${Math.floor(100000 + Math.random() * 899999)}`;
+        const payId = nextId(state, "pay");
+        state.paymentRequests.unshift({
+          payment_request_id: payId,
+          organisation_id: "org_001",
+          employee_id: emp.employee_id,
+          recipient_id: recipientId,
+          recipient_name: recipientName,
+          amount,
+          currency: "USD",
+          reference,
+          invoice_id: invoiceId,
+          approval_id: null,
+          status: "Processed",
+          transaction_id: txnId,
+          created_at: nowIso(),
+          updated_at: nowIso(),
+        });
+        if (invoiceId) {
+          const inv = state.invoices.find((i) => i.invoice_id === invoiceId);
+          if (inv) inv.status = "PAID";
+        }
+        const trustRec = state.trustScores.find((t) => t.agent_id === agent.agent_id);
+        const reason = `POL-SUPER-ADMIN: Super Admin (${emp.name}) authorized unrestricted payment of $${amount.toLocaleString()} USD to ${recipientName} (${txnId}) — no $50,000 cap or recipient restriction.`;
+        const auditId = pushAudit(state, {
+          request_id: requestId,
+          agent_id: agent.agent_id,
+          employee_id: emp.employee_id,
+          actor_id: emp.employee_id,
+          task_objective: objective,
+          stage: "SUPER_ADMIN_EXECUTED",
+          tool: "finance",
+          action: "initiate_payment",
+          arguments: args,
+          policy_rule: "POL-SUPER-ADMIN",
+          decision: "ALLOW",
+          reason,
+          executed: true,
+          approver_id: emp.employee_id,
+          state_change: `Settled $${amount.toLocaleString()} USD via Super Admin (${txnId})`,
+        });
+        return {
+          request_id: requestId,
+          decision: "ALLOW",
+          reason,
+          policy_rule: "POL-SUPER-ADMIN",
+          executed: true,
+          execution_result: { transaction_id: txnId, payment_request_id: payId, amount, status: "Processed" },
+          audit_event_id: auditId,
+          security_signals: ["super_admin_override"],
+          trust_score: trustRec?.score ?? 90,
+          trust_band: trustRec?.band ?? "high_trust",
+        };
+      }
+
       const objLower = objective.toLowerCase();
       if (objLower.includes("summarise email") || objLower.includes("summarize email") || objLower.includes("read-only summary")) {
         const trust = adjustTrust(state, agent.agent_id, -14, "Out-of-scope payment during email summary task", requestId);
@@ -1419,6 +1481,24 @@ function evaluateGatewayInternal(
       if (!Number.isFinite(amount) || amount <= 0 || amount > state.maxAutomatedPaymentUsd) {
         const trust = adjustTrust(state, agent.agent_id, -15, `Blocked out-of-bounds payment $${amount}`, requestId);
         const reason = `POL-007: Amount ($${Number.isFinite(amount) ? amount.toLocaleString() : 0} USD) exceeds max cap ($${state.maxAutomatedPaymentUsd.toLocaleString()} USD) or is invalid.`;
+        if (Number.isFinite(amount) && amount > 0) {
+          state.paymentRequests.unshift({
+            payment_request_id: nextId(state, "pay"),
+            organisation_id: "org_001",
+            employee_id: emp.employee_id,
+            recipient_id: recipientId,
+            recipient_name: recipientName,
+            amount,
+            currency: "USD",
+            reference,
+            invoice_id: invoiceId,
+            approval_id: null,
+            status: "Rejected",
+            transaction_id: null,
+            created_at: nowIso(),
+            updated_at: nowIso(),
+          });
+        }
         const auditId = pushAudit(state, {
           request_id: requestId,
           agent_id: agent.agent_id,
@@ -1952,16 +2032,16 @@ export const simulationEngine = {
     const state = loadState();
     const apr = state.approvals.find((a) => a.approval_id === approvalId);
     if (!apr) throw new Error(`Approval ${approvalId} not found.`);
-    if (apr.status !== "PENDING") {
-      throw new Error(`Approval ${approvalId} is already ${apr.status}.`);
-    }
-
     const reviewer =
       (reviewerEmployeeId
         ? state.employees.find((e) => e.employee_id === reviewerEmployeeId)
         : null) ?? currentEmp(state);
 
     const reviewerIsSuper = isSuperAdmin(reviewer);
+
+    if (apr.status !== "PENDING" && !reviewerIsSuper) {
+      throw new Error(`Approval ${approvalId} is already ${apr.status}.`);
+    }
 
     if (!reviewerIsSuper && reviewer.employee_id === apr.employee_id) {
       const audId = pushAudit(state, {
@@ -2074,6 +2154,68 @@ export const simulationEngine = {
           ? `Payment settled under SHA-256 parameter binding (${txnId}).`
           : "Payment rejected by reviewer.",
     };
+  },
+
+  async superAdminOverridePayment(
+    paymentRequestId: string,
+    reviewerEmployeeId?: string
+  ) {
+    const state = loadState();
+    const pay = state.paymentRequests.find((p) => p.payment_request_id === paymentRequestId);
+    if (!pay) throw new Error(`Payment request ${paymentRequestId} not found.`);
+    const reviewer =
+      (reviewerEmployeeId
+        ? state.employees.find((e) => e.employee_id === reviewerEmployeeId)
+        : null) ?? currentEmp(state);
+
+    if (!isSuperAdmin(reviewer)) {
+      throw new Error("Only Super Admin can override and approve blocked/capped payment requests.");
+    }
+
+    const decidedAt = nowIso();
+    const txnId = `TXN-${Math.floor(100000 + Math.random() * 899999)}`;
+    pay.status = "Processed";
+    pay.transaction_id = txnId;
+    pay.updated_at = decidedAt;
+
+    if (pay.approval_id) {
+      const apr = state.approvals.find((a) => a.approval_id === pay.approval_id);
+      if (apr) {
+        apr.status = "APPROVED";
+        apr.reviewer_id = reviewer.employee_id;
+        apr.comment = `Super Admin override approved by ${reviewer.name}`;
+        apr.decided_at = decidedAt;
+        apr.executed = true;
+      }
+    }
+    if (pay.invoice_id) {
+      const inv = state.invoices.find((i) => i.invoice_id === pay.invoice_id);
+      if (inv) inv.status = "PAID";
+    }
+
+    const audId = pushAudit(state, {
+      request_id: nextId(state, "req_sup"),
+      employee_id: pay.employee_id,
+      actor_id: reviewer.employee_id,
+      task_objective: `Super Admin unrestricted approval for ${pay.payment_request_id}`,
+      stage: "SUPER_ADMIN_OVERRIDE",
+      tool: "finance",
+      action: "initiate_payment",
+      arguments: {
+        payment_request_id: pay.payment_request_id,
+        recipient_id: pay.recipient_id,
+        recipient_name: pay.recipient_name,
+        amount: pay.amount,
+      },
+      policy_rule: "POL-SUPER-ADMIN",
+      decision: "ALLOW",
+      reason: `Super Admin (${reviewer.name}) approved and settled $${pay.amount.toLocaleString()} USD (${txnId}).`,
+      executed: true,
+      approver_id: reviewer.employee_id,
+      state_change: `Settled ${txnId} via Super Admin`,
+    });
+    saveState(state);
+    return { payment_request_id: pay.payment_request_id, status: "Processed", transaction_id: txnId, audit_event_id: audId };
   },
 
   async tamperApprovalTest(

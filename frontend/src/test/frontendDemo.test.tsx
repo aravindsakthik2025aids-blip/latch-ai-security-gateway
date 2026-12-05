@@ -200,10 +200,13 @@ describe("LATCH Frontend-Only Simulation Engine, 4 Innovations & 6 Demo Scenario
   it("drives the full unmocked App across Gmail attachment -> Drive canary -> Payments password & Super Admin approval -> Reset", async () => {
     render(<App />);
 
-    // Wait for People panel & Vikram Nair (Super Administrator)
+    // Verify all 7 demo persons (including 7th Super Admin Vikram Nair) render in People panel
     await waitFor(() => {
-      expect(screen.getByText("Vikram Nair")).toBeInTheDocument();
+      expect(screen.getAllByText(/Maya Lin/i).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/Vikram Nair/i).length).toBeGreaterThan(0);
     });
+    const listRes = await latchApi.listEmployees();
+    expect(listRes.employees).toHaveLength(7);
 
     // Open Gmail via double-click on desktop icon
     fireEvent.doubleClick(screen.getByRole("button", { name: "Open Gmail" }));
@@ -265,5 +268,21 @@ describe("LATCH Frontend-Only Simulation Engine, 4 Innovations & 6 Demo Scenario
     await waitFor(() => {
       expect(screen.getAllByText(/APPROVED/i).length).toBeGreaterThan(0);
     });
-  });
+
+    // Super Admin can submit $55,000+ payments and approve blocked requests with zero restriction
+    fireEvent.click(screen.getByRole("button", { name: /Pay Vendor/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /\$55,000 \(Super Admin OK\)/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /\$55,000 \(Super Admin OK\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Proceed to Pay via LATCH/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Payment Executed/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/POL-SUPER-ADMIN/i).length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Super Admin can also override & approve any previously rejected/blocked payment request
+    const overrideRes = await simulationEngine.superAdminOverridePayment("pay_seed_03", "employee_007");
+    expect(overrideRes.status).toBe("Processed");
+  }, 15000);
 });

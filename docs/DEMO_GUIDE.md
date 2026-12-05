@@ -40,7 +40,7 @@ LATCH (**Live Security Guard for AI Assistants & Tools**) is presented here as a
 ### 3.1 Desktop OS Shell, Top Bar, Demo Scenarios Panel & People Panel
 - **What it represents:** A simulated enterprise workstation (`Northstar Meridian Technologies`) running multiple workspace apps alongside LATCH's enforcement UI.
 - **Top Bar:** Displays the active employee session (`Maya Lin · employee`), a clickable **Trust `88/100`** pill (opens LATCH Security -> Trust & Innovations), and a **Demo Scenarios** toggle button.
-- **People Panel:** Switches active demo personas (Maya Lin `employee`, Alex Morgan `finance_manager`, Sarah Chen `hr_manager`, James Cooper `security_admin`, David Wilson `sales_employee`, Elena Rostova `org_admin`, and **Vikram Nair `super_admin`**, who has full org/HR read scope, full settings control, and universal approval authority across any pending request) with immediate RBAC updates across Drive, Company Database, Payments, and LATCH Security.
+- **People Panel:** Switches active demo personas (Maya Lin `employee`, Alex Morgan `finance_manager`, Sarah Chen `hr_manager`, James Cooper `security_admin`, David Wilson `sales_employee`, Elena Rostova `org_admin`, and **Vikram Nair `super_admin`**, who has full org/HR read scope, full settings control, unrestricted payment execution above \$50,000, and universal approval/override authority across any pending or blocked request) with immediate RBAC updates across Drive, Company Database, Payments, and LATCH Security.
 - **Demo Scenarios Panel:** Dedicated launcher with all **6 reproducible demo scenarios**, staged execution indicator, Reset button, and quick links to inspect outcomes.
 
 ### 3.2 Work Agent

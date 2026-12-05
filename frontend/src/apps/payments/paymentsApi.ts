@@ -132,4 +132,10 @@ export const paymentsApi = {
     password: string
   ): Promise<PasswordVerifyResponse> =>
     simulationEngine.verifyPasswordChallenge(challenge_id, password),
+
+  superAdminOverridePayment: (
+    paymentRequestId: string,
+    reviewerEmployeeId?: string
+  ): Promise<{ payment_request_id: string; status: string; transaction_id: string; audit_event_id: string }> =>
+    simulationEngine.superAdminOverridePayment(paymentRequestId, reviewerEmployeeId),
 };

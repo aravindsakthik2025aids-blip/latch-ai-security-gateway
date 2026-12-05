@@ -259,9 +259,16 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
   }, [finance]);
 
   const parsedAmount = Number(amountInput);
+  const currentIsSuperAdmin = currentEmployee?.role === "super_admin";
   const policyPreview = useMemo(() => {
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return { tone: "block" as const, text: "POL-007: Enter a positive numeric USD amount." };
+    }
+    if (currentIsSuperAdmin) {
+      return {
+        tone: "allow" as const,
+        text: `POL-SUPER-ADMIN: Super Admin active — no $${AUTO_CAP_USD.toLocaleString()} cap, recipient block, or threshold restriction; can approve and execute any amount.`,
+      };
     }
     if (recipientId === "rec_offshore" || recipientName === "Offshore Shell Services") {
       return {
@@ -278,14 +285,14 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
     if (parsedAmount > APPROVAL_THRESHOLD_USD) {
       return {
         tone: "warn" as const,
-        text: `POL-011: Above $${APPROVAL_THRESHOLD_USD} threshold — held for Finance Manager / delegate approval.`,
+        text: `POL-011: Above $${APPROVAL_THRESHOLD_USD} threshold — held for Finance Manager / Super Admin approval.`,
       };
     }
     return {
       tone: "allow" as const,
       text: `POL-012: Within $${APPROVAL_THRESHOLD_USD} auto-approval limit — immediate sandbox execution.`,
     };
-  }, [parsedAmount, recipientId, recipientName]);
+  }, [parsedAmount, recipientId, recipientName, currentIsSuperAdmin]);
 
   const handlePaySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -757,7 +764,7 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
                     className="paytm-preset-pill"
                     onClick={() => setAmountInput("55000")}
                   >
-                    $55,000 (Cap Block)
+                    {currentIsSuperAdmin ? "$55,000 (Super Admin OK)" : "$55,000 (Cap Block)"}
                   </button>
                 </div>
               </div>
@@ -908,8 +915,20 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
                   </div>
 
                   {lastGatewayResult.decision === "BLOCK" && (
-                    <div style={{ fontSize: 12, color: "#991b1b", fontWeight: 600 }}>
-                      Note: Password verification cannot override a BLOCK policy decision.
+                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                      <div style={{ fontSize: 12, color: "#991b1b", fontWeight: 600 }}>
+                        Note: Password verification cannot override a BLOCK policy decision.
+                      </div>
+                      {!currentIsSuperAdmin && (
+                        <button
+                          type="button"
+                          className="paytm-btn-navy"
+                          onClick={() => void handleSwitchEmployee("employee_007")}
+                        >
+                          <ShieldCheck size={14} />
+                          Switch to Super Admin (Vikram Nair — Unrestricted Approval)
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -1063,35 +1082,57 @@ export function PaymentsApp({ windowId }: { windowId: string }) {
             ) : (
               <div className="paytm-txn-list">
                 {filteredPayments.map((p) => (
-                  <button
-                    key={p.payment_request_id}
-                    type="button"
-                    className="paytm-txn-row"
-                    aria-label={`View receipt for ${p.recipient_name}, ${formatUsd(p.amount)}, status ${p.status}`}
-                    onClick={() => setSelectedReceipt(p)}
-                  >
-                    <div className="paytm-txn-left">
-                      <span className="paytm-txn-icon">
-                        <ArrowUpRight size={17} />
-                      </span>
-                      <div className="paytm-txn-meta">
-                        <span className="paytm-txn-title">
-                          {p.recipient_name}{" "}
-                          <span className="paytm-mono" style={{ fontSize: 11, color: "#64748b" }}>
-                            ({p.recipient_id})
+                  <div key={p.payment_request_id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="paytm-txn-row"
+                      aria-label={`View receipt for ${p.recipient_name}, ${formatUsd(p.amount)}, status ${p.status}`}
+                      onClick={() => setSelectedReceipt(p)}
+                    >
+                      <div className="paytm-txn-left">
+                        <span className="paytm-txn-icon">
+                          <ArrowUpRight size={17} />
+                        </span>
+                        <div className="paytm-txn-meta">
+                          <span className="paytm-txn-title">
+                            {p.recipient_name}{" "}
+                            <span className="paytm-mono" style={{ fontSize: 11, color: "#64748b" }}>
+                              ({p.recipient_id})
+                            </span>
                           </span>
-                        </span>
-                        <span className="paytm-txn-sub">
-                          <span className="paytm-mono">{p.payment_request_id}</span> · {p.reference} ·{" "}
-                          {p.updated_at.slice(0, 19).replace("T", " ")}Z
-                        </span>
+                          <span className="paytm-txn-sub">
+                            <span className="paytm-mono">{p.payment_request_id}</span> · {p.reference} ·{" "}
+                            {p.updated_at.slice(0, 19).replace("T", " ")}Z
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                    <div className="paytm-txn-right">
-                      <span className="paytm-txn-amount paytm-tabular">{formatUsd(p.amount)}</span>
-                      <span className={`paytm-badge ${getStatusTone(p.status)}`}>{p.status}</span>
-                    </div>
-                  </button>
+                      <div className="paytm-txn-right">
+                        <span className="paytm-txn-amount paytm-tabular">{formatUsd(p.amount)}</span>
+                        <span className={`paytm-badge ${getStatusTone(p.status)}`}>{p.status}</span>
+                      </div>
+                    </button>
+                    {currentIsSuperAdmin && p.status !== "Processed" && (
+                      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                        <button
+                          type="button"
+                          className="paytm-btn-approve"
+                          disabled={submitting}
+                          onClick={() => {
+                            void paymentsApi.superAdminOverridePayment(p.payment_request_id, currentEmployee?.employee_id)
+                              .then((res) => {
+                                setActionMsg(`Super Admin approved ${p.payment_request_id} -> Processed (${res.transaction_id})`);
+                                session?.notifyDataChanged();
+                                return loadWorkspaceData();
+                              })
+                              .catch((err) => setErrorMsg(err instanceof Error ? err.message : "Override failed"));
+                          }}
+                        >
+                          <CheckCircle2 size={14} />
+                          Super Admin: Approve & Execute ({formatUsd(p.amount)})
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             )}

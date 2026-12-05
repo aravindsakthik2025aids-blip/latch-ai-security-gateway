@@ -1201,7 +1201,7 @@ export function createInitialDemoState(): DemoSimulationState {
   }
 
   return {
-    version: 1,
+    version: 2,
     activeEmployeeId: "employee_001",
     employees,
     agents,

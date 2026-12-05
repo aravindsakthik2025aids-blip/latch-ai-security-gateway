@@ -151,9 +151,22 @@ export function ApprovalsView({
                   </button>
                 </div>
               ) : (
-                <div className="mono ls-muted">
-                  Reviewer: {apr.reviewer_employee_id ?? "—"} · Decided: {apr.decided_at ?? "—"}
-                  {apr.reviewer_comment ? ` · Comment: ${apr.reviewer_comment}` : ""}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <div className="mono ls-muted">
+                    Reviewer: {apr.reviewer_employee_id ?? "—"} · Decided: {apr.decided_at ?? "—"}
+                    {apr.reviewer_comment ? ` · Comment: ${apr.reviewer_comment}` : ""}
+                  </div>
+                  {currentEmployee.role === "super_admin" && apr.status !== "APPROVED" && (
+                    <button
+                      type="button"
+                      className="btn btn-allow"
+                      disabled={isBusy}
+                      onClick={() => void decide(apr.approval_id, "APPROVE")}
+                    >
+                      <Check size={14} aria-hidden="true" />
+                      <span>Super Admin: Approve Override</span>
+                    </button>
+                  )}
                 </div>
               )}
             </article>
