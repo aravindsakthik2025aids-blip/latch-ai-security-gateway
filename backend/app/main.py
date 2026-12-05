@@ -122,22 +122,57 @@ def health_check() -> dict[str, str]:
     return {"status": "ok", "service": "latch-backend"}
 
 
+_FEATURED_PEOPLE_IDS = {
+    "emp_demo_alex",
+    "emp_demo_sarah",
+    "emp_demo_david",
+    "emp_demo_emily",
+    "emp_demo_james",
+}
+
+
 # --- DEMO SESSION / IDENTITY SWITCHER ---
 @app.get("/api/v1/auth/employees")
 def list_demo_employees() -> dict[str, Any]:
     conn = get_connection()
     try:
         rows = conn.execute(
-            "SELECT employee_id, organisation_id, name, email, department, job_title, role, roles_json, is_reviewer, active FROM employees WHERE organisation_id = 'org_001' ORDER BY employee_id"
+            "SELECT employee_id, organisation_id, name, email, department, job_title, role, roles_json, is_reviewer, active FROM employees WHERE organisation_id = 'org_001' AND active = 1 ORDER BY employee_id"
         ).fetchall()
+        active_sessions = {
+            r["employee_id"]
+            for r in conn.execute(
+                "SELECT DISTINCT employee_id FROM sessions WHERE organisation_id = 'org_001' AND revoked_at IS NULL"
+            ).fetchall()
+        }
+        pending_approvals_count = conn.execute(
+            "SELECT COUNT(*) FROM approval_requests WHERE organisation_id = 'org_001' AND status = 'PENDING'"
+        ).fetchone()[0]
+        latest_runs: dict[str, str] = {}
+        for r in conn.execute(
+            "SELECT employee_id, objective FROM agent_runs WHERE organisation_id = 'org_001' ORDER BY created_at DESC"
+        ).fetchall():
+            if r["employee_id"] not in latest_runs:
+                latest_runs[r["employee_id"]] = r["objective"]
+
         emps = []
         for r in rows:
             d = dict(r)
+            eid = d["employee_id"]
             d["roles"] = json.loads(d.pop("roles_json"))
             d["is_reviewer"] = bool(d["is_reviewer"])
             d["active"] = bool(d["active"])
+            d["demo_featured"] = eid in _FEATURED_PEOPLE_IDS
+            d["presence"] = "active" if eid in active_sessions else "available"
+            activity: str | None = None
+            if eid in latest_runs:
+                obj = latest_runs[eid]
+                activity = f"Work Agent: {obj[:44]}..." if len(obj) > 47 else f"Work Agent: {obj}"
+            elif d["is_reviewer"] and pending_approvals_count > 0:
+                activity = f"Reviewing {pending_approvals_count} pending approval(s)"
+            d["current_activity"] = activity
             emps.append(d)
-        return {"employees": emps}
+        return {"employees": emps, "demo_only": True}
     finally:
         conn.close()
 
@@ -146,9 +181,12 @@ def list_demo_employees() -> dict[str, Any]:
 def switch_demo_session(payload: SessionSwitchRequest) -> dict[str, Any]:
     conn = get_connection()
     try:
-        emp = conn.execute("SELECT * FROM employees WHERE employee_id = ? AND active = 1", (payload.employee_id,)).fetchone()
+        emp = conn.execute(
+            "SELECT * FROM employees WHERE employee_id = ? AND organisation_id = 'org_001' AND active = 1",
+            (payload.employee_id,),
+        ).fetchone()
         if not emp:
-            raise HTTPException(status_code=404, detail=f"Active employee '{payload.employee_id}' not found")
+            raise HTTPException(status_code=404, detail=f"Active demo employee '{payload.employee_id}' not found")
         token = f"sess_{uuid.uuid4().hex[:16]}"
         conn.execute(
             "INSERT INTO sessions VALUES (?, ?, ?, ?, NULL)",

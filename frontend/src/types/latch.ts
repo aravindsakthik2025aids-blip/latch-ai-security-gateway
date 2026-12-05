@@ -10,6 +10,9 @@ export interface EmployeeProfile {
   roles: string[];
   is_reviewer: boolean;
   active?: boolean;
+  demo_featured?: boolean;
+  presence?: "active" | "available" | "away";
+  current_activity?: string | null;
 }
 
 export interface AgentStepResult {

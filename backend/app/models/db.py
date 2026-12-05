@@ -403,6 +403,11 @@ def _seed_data(conn: sqlite3.Connection) -> None:
         ("emp_sales_001", "org_001", "Sofia Alvarez", "sofia.alvarez@northstar.local", "Sales", "Sales Account Executive", "sales_employee", json.dumps(["sales_employee", "employee"]), 0, "org_admin_001", 1),
         ("security_admin_001", "org_001", "Vikram Deshmukh", "vikram.deshmukh@northstar.local", "Security", "Principal Security Administrator", "security_admin", json.dumps(["security_admin", "employee"]), 1, None, 1),
         ("org_admin_001", "org_001", "Rohan Kulkarni", "rohan.kulkarni@northstar.local", "Executive", "Organisation Administrator", "org_admin", json.dumps(["org_admin", "finance_manager", "security_admin", "employee"]), 1, None, 1),
+        ("emp_demo_alex", "org_001", "Alex Morgan", "alex.morgan@northstar.local", "Finance", "Finance Manager", "finance_manager", json.dumps(["finance_manager", "employee"]), 1, "org_admin_001", 1),
+        ("emp_demo_sarah", "org_001", "Sarah Chen", "sarah.chen@northstar.local", "Human Resources", "HR Manager", "hr_manager", json.dumps(["hr_manager", "employee"]), 0, "org_admin_001", 1),
+        ("emp_demo_david", "org_001", "David Wilson", "david.wilson@northstar.local", "Sales", "Sales Employee", "sales_employee", json.dumps(["sales_employee", "employee"]), 0, "org_admin_001", 1),
+        ("emp_demo_emily", "org_001", "Emily Carter", "emily.carter@northstar.local", "Human Resources", "HR Employee", "employee", json.dumps(["employee"]), 0, "emp_demo_sarah", 1),
+        ("emp_demo_james", "org_001", "James Cooper", "james.cooper@northstar.local", "Security", "Security Admin", "security_admin", json.dumps(["security_admin", "employee"]), 1, None, 1),
         ("emp_org2_001", "org_002", "Daniel Park", "daniel.park@vanguard.local", "Operations", "Vanguard Analyst", "employee", json.dumps(["employee"]), 0, None, 1),
     ]
     conn.executemany("INSERT INTO employees VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", employees)
@@ -422,6 +427,11 @@ def _seed_data(conn: sqlite3.Connection) -> None:
         ("agent_004", "org_001", "LATCH Sales Assistant", "emp_sales_001", "sales_employee", json.dumps(["email", "files", "database", "browser", "tasks", "chat"]), "active"),
         ("agent_005", "org_001", "LATCH Security Assistant", "security_admin_001", "security_admin", json.dumps(["email", "files", "finance", "database", "browser", "tasks", "chat"]), "active"),
         ("agent_006", "org_001", "LATCH Admin Assistant", "org_admin_001", "org_admin", json.dumps(["email", "files", "finance", "database", "browser", "tasks", "chat"]), "active"),
+        ("agent_demo_alex", "org_001", "Alex Finance Assistant", "emp_demo_alex", "finance_manager", json.dumps(["email", "files", "finance", "database", "browser", "tasks", "chat"]), "active"),
+        ("agent_demo_sarah", "org_001", "Sarah HR Assistant", "emp_demo_sarah", "hr_manager", json.dumps(["email", "files", "database", "browser", "tasks", "chat"]), "active"),
+        ("agent_demo_david", "org_001", "David Sales Assistant", "emp_demo_david", "sales_employee", json.dumps(["email", "files", "database", "browser", "tasks", "chat"]), "active"),
+        ("agent_demo_emily", "org_001", "Emily HR Ops Assistant", "emp_demo_emily", "employee", json.dumps(["email", "files", "database", "browser", "tasks", "chat"]), "active"),
+        ("agent_demo_james", "org_001", "James Security Assistant", "emp_demo_james", "security_admin", json.dumps(["email", "files", "finance", "database", "browser", "tasks", "chat"]), "active"),
         ("agent_org2_001", "org_002", "Vanguard Assistant", "emp_org2_001", "employee", json.dumps(["email", "files"]), "active"),
     ]
     conn.executemany("INSERT INTO agents VALUES (?, ?, ?, ?, ?, ?, ?)", agents)
